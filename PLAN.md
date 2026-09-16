@@ -1,6 +1,6 @@
 # Stellar Library — 真实 PDF 3D 阅读与渐进式 TypeScript 计划
 
-> 状态：阶段 1–2 已完成真实中文 PDF 的静态完整阅读及有界缓存；阶段 3–5 与必交付音乐阶段 6 继续实施。逐阶段证据见 [docs/DELIVERY.md](docs/DELIVERY.md)，不以单页预览代替完整阅读交付。
+> 状态：阶段 1–3 已完成真实 PDF 阅读、3D 正反页翻动、有界缓存和场景交接；阶段 4–5 与必交付音乐阶段 6 继续实施。逐阶段证据见 [docs/DELIVERY.md](docs/DELIVERY.md)，不以单页预览代替完整阅读交付。
 >
 > 文档分工：[README.md](README.md) 说明当前能力与运行方法；[docs/CORE.md](docs/CORE.md) 定义书目、PDF 资源、阅读交互及验收契约；本文件记录实现次序、工程约束和整体视觉。实现变更时同步维护，不把规划写成已交付。
 
@@ -75,7 +75,7 @@
 
 ### 3. 复用现有场景，明确控制权
 
-现有 `main.js` 已有 `showBook()`、Raycaster、详情面板和按需渲染循环；`rigs/camera-orbit-follow.js` 已提供 `focus()` 运镜。不能把这些重新列为待开发功能。
+现有 `main.js` 已有 `showBook()`、Raycaster、详情面板和按需渲染循环；`rigs/camera-orbit-follow.ts`（原 JS，阶段 3 增量迁移）已提供 `focus()` 运镜。不能把这些重新列为待开发功能。
 
 - 在现有详情中增加“开始阅读”，而不是把点击藏书直接改成打开阅读器；保持现有目录与场景拾取行为。
 - 复用现有 renderer、相机 rig 和调度循环；只创建一个可复用的精细阅读模型，不改造两万多册背景实例书。
@@ -101,7 +101,7 @@
 - 最小 `tsconfig.json`：`strict`、`noEmit`、`moduleResolution: "Bundler"`，迁移期允许 JS 共存（`allowJs`，不强制全仓 `checkJs`）。
 - 新阅读代码优先集中在 `reader.ts` 和 PDF 页面处理模块中，类型就近定义；不预建通用 `types.ts`、`IPageSource`、插件注册器或多格式适配体系。
 - 只迁移实际需要修改的旧模块，每次迁移保持独立、可回归；不要同时重写全部 `rigs/`。
-- 迁移 `viewer-contract.js` 时补齐 Window 类型声明，保留 `window.__sceneReady` / `window.__viewer` 的名字与行为；不为了测试再添加一套调试全局对象。
+- `viewer-contract.ts` 已随阶段 3 补齐 Window 类型；保留 `window.__sceneReady` / `window.__viewer` 名字与原有视角操作，只在原接口增加只读 `getState()` 相机/资源观察，不建立第二套调试全局对象。
 - 增加 `npm run typecheck`，执行 `tsc --noEmit`。**Vite 构建成功不代表类型检查通过。**
 - 实施阶段的串行验证入口：`npm run typecheck && npm run build && npm test`。测试依赖新鲜 `dist/`，不能先测试旧产物再构建。
 
@@ -126,9 +126,9 @@
 
 ### 阶段 3：基础 3D 翻页与图书馆接入
 
-- [ ] 使用左右页面和一张可弯曲纸张，完成按钮/键盘驱动的拟真翻页及正确正反面贴图。
-- [ ] 接入现有详情的阅读入口、稳定书目 ID 和内容绑定；无 PDF 的条目明确提示。
-- [ ] 完成输入分流、相机/状态保存恢复、渲染循环接入、焦点管理和 reduced-motion 行为。
+- [x] 左右页与一张 24 段弯曲纸张；按钮/键盘翻动，正反内容与 UV 方向正确，终态才提交页码。
+- [x] 沿用详情入口、稳定 ID 与实际文档绑定；无内容明确显示，未改造背景实例书。
+- [x] 共享渲染调度、输入分流、相机/控制/光照/暂停/焦点恢复、reduced-motion 终态；四视角及普通翻动通过 147 项串行回归。
 - **验收**：从任意现有视角进入并退出阅读后，相机、暂停/光照偏好和控件保持正确；阅读期间不误触场景，关闭/换书/选新视角不会互相覆盖。
 
 ### 阶段 4：视觉、装帧、拖动翻页与移动端精修

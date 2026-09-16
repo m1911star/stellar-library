@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["*.ts", "*.js", "rigs/*.js"]
+  "include": ["*.ts", "*.js", "rigs/*.ts", "rigs/*.js"]
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CATALOG, createScene } from './scene.js';
-import { installViewer } from './viewer-contract.js';
-import { createCameraRig } from './rigs/camera-orbit-follow.js';
+import { installViewer } from './viewer-contract.ts';
+import { createCameraRig } from './rigs/camera-orbit-follow.ts';
 import { createPostStack } from './rigs/post-stack.js';
 
 const VIEW_LABELS = {
@@ -120,8 +120,8 @@ function start() {
     try {
       const { createReader } = await import('./reader.ts');
       if (request !== readerRequest || !detail.open) return;
-      reader ??= createReader({ renderer, camera, controls: rig.controls, invalidate, onClose: resize });
-      rig.cancel(); reader.open(source, $('#read-book')); resize();
+      reader ??= createReader({ renderer, camera, controls: rig.controls, invalidate, onClose: () => { clearPointerState(); resize(); } });
+      clearPointerState(); rig.settle(); reader.open(source, $('#read-book')); resize();
     } catch (error) {
       if (request === readerRequest) {
         $('#document-note').textContent = '阅读模块加载失败，请重试。';
@@ -176,6 +176,10 @@ function start() {
   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
   let down = null, lastHover = 0, gesture = false;
   const activePointers = new Set();
+  function clearPointerState() {
+    activePointers.clear(); down = null; gesture = false;
+    canvas.style.cursor = 'grab'; $('#hover-hint').hidden = true;
+  }
   function pick(event) {
     const rect = canvas.getBoundingClientRect();
     pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
@@ -248,15 +252,17 @@ function start() {
     };
     return api;
   }
-  let ready = false;
-  const viewer = installViewer({ camera, controls: rig.controls, views: VIEWS, setView: name => view(name), invalidate });
+  let ready = false, frames = 0;
+  const viewer = installViewer({ camera, controls: rig.controls, renderer, views: VIEWS, setView: name => view(name), invalidate, frames: () => frames });
   loop = createRenderLoop({ draw(dt) {
+    ++frames;
+    const readingMoved = reader?.active ? reader.update(dt) : false;
     const moved = reader?.active ? false : world.update(paused ? 0 : dt);
     const cameraChanged = reader?.active ? false : rig.update(dt);
     if (reader?.active) renderer.render(reader.scene, camera); else post.render(dt);
     viewer.markReady();
     if (!ready) { ready = true; $('#loading').hidden = true; viewport.setAttribute('aria-busy', 'false'); }
-    return moved || cameraChanged;
+    return moved || cameraChanged || readingMoved;
   } });
   const observer = new ResizeObserver(resize); observer.observe(viewport);
   document.addEventListener('visibilitychange', () => loop.setActive(!document.hidden));

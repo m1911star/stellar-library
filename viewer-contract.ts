@@ -1,0 +1,33 @@
+import type { PerspectiveCamera, WebGLRenderer } from 'three';
+import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+type Views = Record<string, { position: number[]; target: number[] }>;
+type Viewer = {
+  views: string[];
+  setView: (name: string) => boolean;
+  getState: () => {
+    camera: number[]; target: number[]; projection: number[]; controlsEnabled: boolean;
+    textures: number; geometries: number; frames: number;
+  };
+};
+declare global {
+  interface Window { __sceneReady?: boolean; __viewer?: Viewer; }
+}
+
+/** Preserve the existing capture globals. Diagnostics are read-only, not another control channel. */
+export function installViewer({ camera, controls, renderer, views, setView, invalidate, frames }: {
+  camera: PerspectiveCamera; controls: OrbitControls; renderer: WebGLRenderer; views: Views;
+  setView: (name: string) => boolean; invalidate: () => void; frames: () => number;
+}) {
+  window.__viewer = {
+    views: Object.keys(views),
+    setView(name) {
+      if (!views[name]) return false;
+      const applied = setView(name); invalidate(); return applied;
+    },
+    getState: () => ({ camera: camera.position.toArray(), target: controls.target.toArray(),
+      projection: [...camera.projectionMatrix.elements], controlsEnabled: controls.enabled,
+      textures: renderer.info.memory.textures, geometries: renderer.info.memory.geometries, frames: frames() }),
+  };
+  return { markReady() { window.__sceneReady = true; } };
+}

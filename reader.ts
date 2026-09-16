@@ -8,6 +8,7 @@ export type ReadingDocument = {
 };
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const PAGE_HEIGHT = 6;
+type PreparedPages = { owner: PdfPages; next: (PageTexture | null)[]; target: number; mode: Layout; width: number; request: number };
 
 /** A separate reading root, not a second renderer/camera/render loop. */
 export function createReader({ renderer, camera, controls, invalidate, onClose }: {
@@ -25,6 +26,19 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     ink.position.z = 0.002; root.add(paper, ink); scene.add(root); root.visible = false;
     return { root, paper, ink };
   });
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const turning = new THREE.Group(); scene.add(turning); turning.visible = false; turning.position.z = 0.004;
+  const flipSurfaces = [THREE.DoubleSide, THREE.FrontSide, THREE.BackSide].map((side, index) => {
+    const geometry = new THREE.PlaneGeometry(1, 1, 24, 1);
+    if (index === 2) {
+      const uv = geometry.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+    }
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side, toneMapped: false, fog: false }));
+    turning.add(mesh);
+    return { mesh, base: new Float32Array(geometry.attributes.position.array), page: null as PageTexture | null, offset: index === 0 ? 0 : index === 1 ? 0.002 : -0.002 };
+  });
+  let motion: (PreparedPages & { direction: number; elapsed: number; progress: number }) | null = null;
   let active = false, generation = 0, anchor = 1, total = 0, zoom = 1, aspect = 1;
   let layout: Layout = 'spread';
   let pages: PdfPages | null = null, source: ReadingDocument | null = null;
@@ -54,7 +68,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   }
   function state(value: string, message: string) {
     panel.dataset.state = value; status.textContent = message;
-    panel.setAttribute('aria-busy', String(value === 'loading'));
+    panel.setAttribute('aria-busy', String(value === 'loading' || value === 'turning'));
     const ready = value === 'ready';
     for (const id of ['reader-jump', 'reader-submit', 'reader-layout', 'reader-zoom']) element<HTMLInputElement>(id).disabled = !ready;
     element<HTMLButtonElement>('reader-prev').disabled = !ready || adjacentPage(anchor, total, layout, -1) === anchor;
@@ -68,20 +82,21 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     camera.clearViewOffset();
     const width = PAGE_HEIGHT * aspect * (layout === 'spread' ? 2 : 1);
     const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    const distance = Math.max(PAGE_HEIGHT, width / camera.aspect) / (2 * tan) * 1.10 / zoom;
+    const distance = Math.max(PAGE_HEIGHT, width / camera.aspect) / (2 * tan) * 1.10 / zoom
+      + (motion ? PAGE_HEIGHT * aspect * Math.sin(Math.PI * motion.progress) : 0);
     const heightInView = distance * tan * 2, widthInView = heightInView * camera.aspect;
     const x = Number(element<HTMLInputElement>('reader-pan-x').value) / 100 * Math.max(0, (width - widthInView) / 2);
     const y = Number(element<HTMLInputElement>('reader-pan-y').value) / 100 * Math.max(0, (PAGE_HEIGHT - heightInView) / 2);
     camera.position.set(x, y, distance); camera.lookAt(x, y, 0); camera.updateProjectionMatrix(); invalidate();
   }
 
-  function paint() {
+  function paint(display = shown) {
     const width = PAGE_HEIGHT * aspect;
     for (const [index, leaf] of leaves.entries()) {
-      leaf.root.visible = index < shown.length;
+      leaf.root.visible = index < display.length;
       leaf.root.position.set(layout === 'spread' ? (index === 0 ? -1 : 1) * width / 2 : 0, 0, 0);
       leaf.paper.scale.set(width, PAGE_HEIGHT, 1);
-      const data = shown[index]; leaf.ink.visible = !!data;
+      const data = display[index]; leaf.ink.visible = !!data;
       leaf.ink.material.map = data?.texture ?? null; leaf.ink.material.needsUpdate = true;
       if (data) {
         const h = Math.min(PAGE_HEIGHT, width / data.aspect);
@@ -101,7 +116,76 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     } catch { /* Neighbour prefetch is optional; a requested page reports its own error. */ }
   }
 
-  async function show(target: number) {
+  function clearTurn() {
+    motion = null; turning.visible = false;
+    for (const surface of flipSurfaces) { surface.page = null; surface.mesh.material.map = null; }
+  }
+
+  function poseTurn() {
+    if (!motion) return;
+    const width = PAGE_HEIGHT * aspect, progress = motion.progress;
+    for (const [index, surface] of flipSurfaces.entries()) {
+      const height = index === 0 ? PAGE_HEIGHT : Math.min(PAGE_HEIGHT, width / (surface.page?.aspect ?? aspect));
+      const contentWidth = index === 0 ? width : height * (surface.page?.aspect ?? aspect);
+      const position = surface.mesh.geometry.attributes.position;
+      for (let i = 0; i < position.count; i++) {
+        const x = surface.base[i * 3] * contentWidth + (layout === 'spread' ? width / 2 : 0);
+        const u = (x + (layout === 'single' ? width / 2 : 0)) / width;
+        const bend = Math.sin(Math.PI * u) * Math.sin(Math.PI * progress) * width * 0.08;
+        position.setXYZ(i, x, surface.base[i * 3 + 1] * height, bend + surface.offset);
+      }
+      position.needsUpdate = true; surface.mesh.geometry.computeVertexNormals();
+      surface.mesh.geometry.computeBoundingSphere();
+    }
+    turning.rotation.y = -Math.PI * progress;
+    panel.dataset.turnProgress = String(progress);
+    frame();
+  }
+
+  function commit(prepared: PreparedPages) {
+    const { owner, next, target, mode, width, request } = prepared;
+    if (!active || request !== generation || pages !== owner) return;
+    clearTurn(); shown = next; layout = mode; anchor = target; rasterWidth = width;
+    owner.pin(visiblePages()); paint();
+    panel.dataset.page = String(anchor); panel.dataset.layout = layout;
+    panel.dataset.pages = JSON.stringify(shown.map(page => page?.number ?? null));
+    panel.dataset.pageAspects = JSON.stringify(shown.map(page => page?.aspect ?? null));
+    panel.dataset.resolutions = JSON.stringify(shown.map(page => page ? [page.width, page.height] : null));
+    const numbers = shown.map(page => page?.number).filter((number): number is number => number !== undefined);
+    element('reader-page').textContent = `PDF ${numbers.join('–')} / ${total} 页`;
+    element<HTMLInputElement>('reader-jump').value = String(anchor);
+    element<HTMLInputElement>('reader-jump').removeAttribute('aria-invalid');
+    state('ready', `${layout === 'spread' ? '双页' : '单页'}阅读 · ${zoom > 1 ? '用位置滑块查看放大页面的其余部分。' : '可翻页、跳页或放大；文字选择请打开原始 PDF。'}`);
+    void prefetch(owner, anchor, layout, width); resize();
+  }
+
+  function animate(prepared: PreparedPages, direction: number) {
+    const { next } = prepared;
+    const front = layout === 'spread' ? (direction > 0 ? shown[1] : next[1]) : (direction > 0 ? shown[0] : next[0]);
+    const back = layout === 'spread' ? (direction > 0 ? next[0] : shown[0]) : (direction > 0 ? next[0] : shown[0]);
+    flipSurfaces[1].page = front ?? null; flipSurfaces[2].page = back ?? null;
+    for (const [index, surface] of flipSurfaces.entries()) {
+      surface.mesh.visible = index === 0 || !!surface.page;
+      surface.mesh.material.map = surface.page?.texture ?? null; surface.mesh.material.needsUpdate = true;
+    }
+    if (layout === 'spread') paint(direction > 0 ? [shown[0], next[1]] : [next[0], shown[1]]);
+    else for (const leaf of leaves) leaf.root.visible = false;
+    motion = { ...prepared, direction, elapsed: 0, progress: direction > 0 ? 0 : 1 };
+    panel.dataset.flipFront = String(front?.number ?? 'blank'); panel.dataset.flipBack = String(back?.number ?? 'blank');
+    turning.visible = true; state('turning', '正在翻页…页码将在完成后更新。'); poseTurn();
+  }
+
+  function update(dt: number) {
+    if (!motion) return false;
+    motion.elapsed = Math.min(0.64, motion.elapsed + dt);
+    const t = motion.elapsed / 0.64, eased = t * t * (3 - 2 * t);
+    motion.progress = motion.direction > 0 ? eased : 1 - eased;
+    if (t === 1 || reducedMotion.matches) commit(motion);
+    else poseTurn();
+    return !!motion;
+  }
+
+  async function show(target: number, direction = 0) {
     const owner = pages;
     if (!owner || !active) return;
     const request = ++generation, mode = desiredLayout(), width = requestedWidth(mode);
@@ -114,19 +198,9 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
         if (!active || request !== generation || pages !== owner) return;
         next.push(data); owner.pin([...visiblePages(), ...next.filter((page): page is PageTexture => page !== null)]);
       }
-      shown = next; layout = mode; anchor = target; rasterWidth = width;
-      owner.pin(visiblePages()); paint();
-      panel.dataset.page = String(anchor); panel.dataset.layout = layout;
-      panel.dataset.pages = JSON.stringify(shown.map(page => page?.number ?? null));
-      panel.dataset.pageAspects = JSON.stringify(shown.map(page => page?.aspect ?? null));
-      panel.dataset.resolutions = JSON.stringify(shown.map(page => page ? [page.width, page.height] : null));
-      const numbers = shown.map(page => page?.number).filter((number): number is number => number !== undefined);
-      element('reader-page').textContent = `PDF ${numbers.join('–')} / ${total} 页`;
-      element<HTMLInputElement>('reader-jump').value = String(anchor);
-      element<HTMLInputElement>('reader-jump').removeAttribute('aria-invalid');
-      state('ready', `${layout === 'spread' ? '双页' : '单页'}阅读 · ${zoom > 1 ? '用位置滑块查看放大页面的其余部分。' : '可翻页、跳页或放大；文字选择请打开原始 PDF。'}`);
-      void prefetch(owner, anchor, layout, width);
-      resize();
+      const prepared = { owner, next, target, mode, width, request };
+      if (direction && shown.length === next.length && mode === layout && !reducedMotion.matches) animate(prepared, direction);
+      else commit(prepared);
     } catch (error) {
       if (!active || request !== generation || pages !== owner) return;
       owner.pin(visiblePages()); state('error', pdfErrorMessage(error));
@@ -141,7 +215,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
 
   function close() {
     if (!active) return;
-    active = false; ++generation;
+    active = false; ++generation; clearTurn();
     const owner = pages; pages = null;
     shown = []; for (const leaf of leaves) { leaf.root.visible = false; leaf.ink.material.map = null; }
     if (owner) {
@@ -204,7 +278,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   function turn(direction: number) {
     if (!active || panel.dataset.state !== 'ready') return;
     const target = adjacentPage(anchor, total, layout, direction);
-    if (target !== anchor) void show(target);
+    if (target !== anchor) void show(target, direction);
   }
   function keydown(event: KeyboardEvent) {
     if (!active) return;
@@ -235,6 +309,10 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   });
   for (const id of ['reader-pan-x', 'reader-pan-y']) element(id).addEventListener('input', frame);
   element('reader-retry').addEventListener('click', () => { if (source) open(source); });
-  return { open, close, resize, keydown, scene, get active() { return active; },
-    dispose() { close(); geometry.dispose(); paperMaterial.dispose(); for (const leaf of leaves) leaf.ink.material.dispose(); } };
+  return { open, close, resize, keydown, update, scene, get active() { return active; },
+    dispose() {
+      close(); geometry.dispose(); paperMaterial.dispose();
+      for (const leaf of leaves) leaf.ink.material.dispose();
+      for (const surface of flipSurfaces) { surface.mesh.geometry.dispose(); surface.mesh.material.dispose(); }
+    } };
 }

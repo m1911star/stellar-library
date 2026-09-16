@@ -1,0 +1,121 @@
+
+> typecheck
+> tsc --noEmit
+
+
+> build
+> node scripts/copy-pdf-assets.mjs && vite build
+
+vite v8.3.0 building client environment for production...
+transforming...
+✓ 19 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                             10.07 kB │ gzip:   3.78 kB
+dist/assets/pdf.worker.min-Dswkl-cV.mjs  1,265.41 kB
+dist/assets/index-CkGTM7BU.css              19.99 kB │ gzip:   5.41 kB
+dist/assets/reader-DPbTxnCx.js             443.20 kB │ gzip: 134.17 kB
+dist/assets/index-BgMXiY4T.js              676.33 kB │ gzip: 174.08 kB
+
+✓ built in 187ms
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+
+> test
+> python3 tests/check_scene.py
+
+127.0.0.1 - - [16/Sep/2026 16:38:24] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:24] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:24] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:36] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:36] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:36] "GET /books/zh-0087_read.pdf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:38] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:38] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:38] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:39] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:39] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:39] "GET /books/zh-0087_read.pdf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:39] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:39] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:39] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:42] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:42] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:42] "GET /books/zh-0087_read.pdf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:44] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 304 -
+127.0.0.1 - - [16/Sep/2026 16:38:44] "GET /books/zh-0087_read.pdf HTTP/1.1" 304 -
+127.0.0.1 - - [16/Sep/2026 16:38:46] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 304 -
+127.0.0.1 - - [16/Sep/2026 16:38:46] "GET /books/zh-0087_read.pdf HTTP/1.1" 304 -
+127.0.0.1 - - [16/Sep/2026 16:38:51] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 304 -
+127.0.0.1 - - [16/Sep/2026 16:38:51] "GET /books/zh-0087_read.pdf HTTP/1.1" 304 -
+127.0.0.1 - - [16/Sep/2026 16:38:53] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:53] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:53] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:54] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:54] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:54] "GET /pdfjs/standard_fonts/LiberationSans-Regular.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:54] "GET /pdfjs/standard_fonts/LiberationSans-Bold.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:54] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:54] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:54] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:55] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:55] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:55] "GET /pdfjs/standard_fonts/LiberationSans-Regular.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:55] "GET /pdfjs/standard_fonts/LiberationSans-Bold.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:56] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:56] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:56] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:57] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:57] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:57] "GET /pdfjs/standard_fonts/LiberationSans-Regular.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:57] "GET /pdfjs/standard_fonts/LiberationSans-Bold.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:57] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:57] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:57] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:58] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:58] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:58] "GET /pdfjs/standard_fonts/LiberationSans-Regular.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:58] "GET /pdfjs/standard_fonts/LiberationSans-Bold.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:59] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:59] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:59] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:38:59] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:00] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:00] "GET /pdfjs/standard_fonts/LiberationSans-Regular.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:00] "GET /pdfjs/standard_fonts/LiberationSans-Bold.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:01] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:01] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:01] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:02] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:02] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:02] "GET /books/zh-0087_read.pdf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:02] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:02] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:02] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:03] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:03] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:04] "GET /books/zh-0087_read.pdf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:04] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:04] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:04] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:05] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:05] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:05] "GET /books/zh-0087_read.pdf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:05] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:05] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:05] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:06] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:06] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:06] "GET /books/zh-0087_read.pdf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:06] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:06] "GET /assets/index-BgMXiY4T.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:06] "GET /assets/index-CkGTM7BU.css HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:07] "GET /assets/reader-DPbTxnCx.js HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:07] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:07] "GET /assets/pdf.worker.min-Dswkl-cV.mjs HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:07] "GET /pdfjs/standard_fonts/LiberationSans-Regular.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [16/Sep/2026 16:39:07] "GET /pdfjs/standard_fonts/LiberationSans-Bold.ttf HTTP/1.1" 200 -
+{"status": "passed", "checks": 147, "books": 20881, "browser": "148.0.7778.96", "platform": "Darwin", "errors": [], "external_requests": [], "expected_errors": ["Failed to load resource: the server responded with a status of 404 (Not Found)"], "pdf_observations": {"real": {"textureCount": 6, "textureBytes": 21860352, "activeRenders": 0, "pendingTasks": 0, "peakBytes": 21860352, "peakPages": 6, "rendered": 14}, "restoration": [{"view": "overview", "textures_before": 32, "textures_after": 32}, {"view": "atrium", "textures_before": 32, "textures_after": 32}, {"view": "gallery", "textures_before": 32, "textures_after": 32}, {"view": "zenith", "textures_before": 32, "textures_after": 32}], "long": {"textureCount": 6, "textureBytes": 8798208, "activeRenders": 0, "pendingTasks": 0, "peakBytes": 8798208, "peakPages": 6, "rendered": 121}}}
