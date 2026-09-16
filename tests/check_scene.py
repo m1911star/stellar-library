@@ -19,6 +19,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 assert (ROOT / 'dist' / 'index.html').is_file(), 'Run npm run build first.'
 passed, errors, external, requests, expected_errors = [], [], [], [], []
 pdf_observations = {}
+music_observations = {}
 watched_pages = []
 
 
@@ -286,10 +287,101 @@ try:
             check(page.locator('html').get_attribute('data-motion') == 'paused', 'Reading preserves the environment pause preference')
             context.close()
 
+            # One native Audio instance, loaded only after intent, remains independent from the reader.
+            music_context = browser.new_context(viewport={'width': 1200, 'height': 800}, reduced_motion='reduce')
+            music = music_context.new_page(); music_requests = []
+            music.on('request', lambda request: music_requests.append(request.url))
+            ready(music, url)
+            audio = music.locator('#music-audio')
+            check(music.locator('audio').count() == 1 and audio.evaluate('(node) => node.paused && !node.getAttribute("src")'), 'Music starts silent with one unloaded native Audio instance')
+            check(not any('/music/' in request for request in music_requests), 'Opening the archive does not preload audio or music metadata')
+            music.locator('[data-music-toggle]').nth(0).click()
+            check(music.locator('#music-panel').is_visible() and music.locator('[data-music-toggle]').nth(0).get_attribute('aria-expanded') == 'true', 'The labelled soundscape button exposes its controls without playing')
+            check(music.locator('#music-panel').get_attribute('data-state') == 'idle' and audio.evaluate('(node) => node.paused'), 'Opening music controls never forces autoplay')
+            check(music.locator('.music-credit a').evaluate('(link) => new URL(link.href).pathname') == '/music/RIGHTS.md', 'Music controls expose the local recording rights record')
+            music.screenshot(path=str(OUT / 'music-player.png'))
+            music.locator('#music-play').click()
+            music.wait_for_function('''() => document.querySelector('#music-panel').dataset.state === 'playing' && document.querySelector('#music-audio').currentTime > 0.1''', timeout=15000)
+            first_time = audio.evaluate('(node) => node.currentTime'); music.wait_for_timeout(350)
+            check(audio.evaluate('(node) => node.currentTime') > first_time, 'A direct user action starts the real first piano recording')
+            check(new_url := audio.evaluate('(node) => new URL(node.currentSrc).pathname'), 'Playing audio exposes a concrete local source')
+            check(new_url.endswith('/music/meditation-01.mp3'), 'The first player source is the audited local MP3')
+            music.locator('#music-play').click(); paused_time = audio.evaluate('(node) => node.currentTime'); music.wait_for_timeout(250)
+            check(abs(audio.evaluate('(node) => node.currentTime') - paused_time) < 0.03 and music.locator('#music-play').get_attribute('aria-pressed') == 'false', 'Pause stops playback and has a truthful pressed state')
+            music.locator('#music-volume').fill('0.55'); music.locator('#music-mute').click()
+            check(abs(audio.evaluate('(node) => node.volume') - 0.55) < 0.001 and audio.evaluate('(node) => node.muted'), 'Volume and mute controls change the native audio state')
+            music.locator('#music-play').click(); music.wait_for_selector('#music-panel[data-state="playing"]')
+            music.locator('#music-track').select_option('1')
+            music.wait_for_function('''() => document.querySelector('#music-panel').dataset.state === 'playing' && document.querySelector('#music-panel').dataset.track === '1' && document.querySelector('#music-audio').currentSrc.endsWith('/music/meditation-02.mp3') && document.querySelector('#music-audio').currentTime > 0.05''', timeout=15000)
+            check(music.locator('audio').count() == 1 and music.locator('#music-title').inner_text() == 'Meditation Impromptu 02', 'Changing tracks reuses the single Audio instance and updates the visible title')
+            second_before_reader = audio.evaluate('(node) => node.currentTime')
+            music.locator('#music-close').click(); open_reader(music); reader_ready(music, [None, 1]); music.wait_for_timeout(250)
+            check(audio.evaluate('(node) => !node.paused && node.currentTime') > second_before_reader, 'Opening the PDF does not pause or replace user-started background music')
+            check(music.locator('.reader-music-toggle').is_visible(), 'Reading mode keeps the background-music controls reachable')
+            music.locator('.reader-music-toggle').click(); music.screenshot(path=str(OUT / 'music-reader.png'))
+            music.locator('#music-close').click(); music.locator('#reader-close').click(); released(music)
+            check(audio.evaluate('(node) => !node.paused'), 'Closing the reader leaves the independent music session playing')
+            music.evaluate('''Object.defineProperty(document,'hidden',{configurable:true,get:()=>document.documentElement.dataset.testHidden==='true'});
+                document.documentElement.dataset.testHidden='true'; document.dispatchEvent(new Event('visibilitychange'));''')
+            music.wait_for_function('document.querySelector("#music-panel").dataset.state === "background" && document.querySelector("#music-audio").paused')
+            background_time = audio.evaluate('(node) => node.currentTime'); music.wait_for_timeout(250)
+            check(abs(audio.evaluate('(node) => node.currentTime') - background_time) < 0.03, 'A controlled hidden-page event pauses music instead of playing unheard')
+            music.evaluate('document.documentElement.dataset.testHidden="false"; document.dispatchEvent(new Event("visibilitychange"))')
+            music.wait_for_function('document.querySelector("#music-panel").dataset.state === "playing" && !document.querySelector("#music-audio").paused')
+            resumed_time = audio.evaluate('(node) => node.currentTime'); music.wait_for_timeout(250)
+            check(audio.evaluate('(node) => node.currentTime') > resumed_time, 'Visibility restoration resumes only the track that was previously playing')
+            music.evaluate('document.querySelector("#music-audio").dispatchEvent(new Event("ended"))')
+            music.wait_for_function('''() => document.querySelector('#music-panel').dataset.track === '0' && document.querySelector('#music-panel').dataset.state === 'playing' && document.querySelector('#music-audio').currentSrc.endsWith('/music/meditation-01.mp3')''', timeout=15000)
+            check(music.locator('#music-title').inner_text() == 'Meditation Impromptu 01', 'Ending the last track advances to the first track in the declared two-item loop')
+            music.locator('[data-music-toggle]').nth(0).click(); music.locator('#music-play').click()
+            music.evaluate('document.documentElement.dataset.testHidden="true"; document.dispatchEvent(new Event("visibilitychange")); document.documentElement.dataset.testHidden="false"; document.dispatchEvent(new Event("visibilitychange"))')
+            music.wait_for_timeout(100)
+            check(audio.evaluate('(node) => node.paused'), 'Visibility restoration does not restart music that the user had paused')
+            music.evaluate('delete document.hidden; delete document.documentElement.dataset.testHidden; document.dispatchEvent(new Event("visibilitychange"))')
+            persisted_requests = len([request for request in music_requests if '/music/meditation-' in request])
+            music.reload(wait_until='networkidle'); music.wait_for_function('window.__sceneReady === true', timeout=60000)
+            check(audio.evaluate('(node) => node.muted && Math.abs(node.volume - 0.55) < 0.001 && node.paused && !node.getAttribute("src")'), 'Mute and volume preferences persist without resuming audio after reload')
+            check(len([request for request in music_requests if '/music/meditation-' in request]) == persisted_requests, 'Reload restores preferences but does not silently reload a recording')
+            music_observations['runtime'] = {'audio_elements': 1, 'tracks_requested': [request for request in music_requests if '/music/meditation-' in request], 'volume': 0.55, 'muted': True}
+            music_context.close()
+
+            # A rejected play promise stays local to the music UI and never blocks reading.
+            blocked_context = browser.new_context(viewport={'width': 1200, 'height': 800}, reduced_motion='reduce')
+            blocked_context.add_init_script('''window.__musicPlayCalls=0; HTMLMediaElement.prototype.play=function(){ window.__musicPlayCalls++; return Promise.reject(new DOMException('blocked','NotAllowedError')); };''')
+            blocked = blocked_context.new_page(); ready(blocked, url)
+            check(blocked.evaluate('window.__musicPlayCalls') == 0, 'The application makes no automatic media play attempt')
+            blocked.locator('[data-music-toggle]').nth(0).click(); blocked.locator('#music-play').click()
+            blocked.wait_for_selector('#music-panel[data-state="blocked"]')
+            check(blocked.evaluate('window.__musicPlayCalls') == 1 and '再次点按' in blocked.locator('#music-status').inner_text(), 'A browser play rejection produces actionable feedback without retry loops')
+            blocked.locator('#music-close').click(); open_reader(blocked); reader_ready(blocked, [None, 1])
+            check(blocked.locator('#reader').get_attribute('data-state') == 'ready', 'A rejected audio play promise does not prevent PDF reading')
+            blocked.locator('#reader-close').click(); released(blocked); blocked_context.close()
+
+            # A failed media response can be retried and is not promoted to an application error.
+            failed_music_context = browser.new_context(viewport={'width': 1200, 'height': 800}, reduced_motion='reduce')
+            failed_music = failed_music_context.new_page()
+            def reject_music(route):
+                route.fulfill(status=404, body='Intentional missing audio fixture')
+            failed_music.route('**/music/meditation-01.mp3', reject_music)
+            ready(failed_music, url, expected_http_error=True)
+            failed_music.locator('[data-music-toggle]').nth(0).click(); failed_music.locator('#music-play').click()
+            failed_music.wait_for_selector('#music-panel[data-state="error"]', timeout=15000)
+            check('阅读功能不受影响' in failed_music.locator('#music-status').inner_text() and failed_music.locator('#error').is_hidden(), 'Missing audio has explicit isolated feedback and no global application error')
+            failed_music.unroute('**/music/meditation-01.mp3', reject_music); failed_music.locator('#music-play').click()
+            failed_music.wait_for_selector('#music-panel[data-state="playing"]', timeout=15000)
+            check(failed_music.locator('#music-audio').evaluate('(node) => !node.paused'), 'The same music control retries successfully after a loading failure')
+            failed_music.locator('#music-play').click(); failed_music_context.close()
+
             mobile = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=1, is_mobile=True, has_touch=True, reduced_motion='reduce')
             phone = mobile.new_page()
             ready(phone, url)
             check(phone.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Mobile has no horizontal overflow')
+            phone.locator('[data-music-toggle]').nth(0).tap()
+            music_box = phone.locator('#music-panel').bounding_box()
+            check(music_box['x'] >= 0 and music_box['x'] + music_box['width'] <= 390 and music_box['y'] >= 0 and music_box['y'] + music_box['height'] <= 844, 'Mobile music controls fit wholly inside the viewport')
+            check(phone.locator('#music-play').bounding_box()['height'] >= 44 and phone.locator('#music-mute').bounding_box()['height'] >= 44, 'Mobile music playback controls have 44 CSS pixel touch targets')
+            phone.screenshot(path=str(OUT / 'music-mobile.png')); phone.locator('#music-close').tap()
+            check(phone.locator('#music-audio').evaluate('(node) => node.paused && !node.getAttribute("src")'), 'Inspecting mobile music controls still does not fetch or play audio')
             phone.screenshot(path=str(OUT / 'mobile.png'))
             phone.locator('[data-book="0"]').tap()
             phone.wait_for_timeout(250)
@@ -599,7 +691,15 @@ try:
                 sub = sub_context.new_page(); subrequests = []
                 sub.on('request',lambda request: subrequests.append(request.url))
                 base = f'http://127.0.0.1:{subserver.server_port}/archive/'
-                ready(sub,base); open_reader(sub); reader_ready(sub,[None,1]); jump(sub,6); reader_ready(sub,[6,7])
+                ready(sub,base)
+                check(not any('/music/meditation-' in request for request in subrequests), 'Subpath deployment also leaves both recordings unloaded before intent')
+                sub.locator('[data-music-toggle]').nth(0).click(); sub.locator('#music-play').click()
+                sub.wait_for_selector('#music-panel[data-state="playing"]', timeout=15000)
+                check(sub.locator('#music-audio').evaluate('(node) => new URL(node.currentSrc).pathname') == '/archive/music/meditation-01.mp3', 'Music playback resolves under the configured deployment base')
+                check(sub.locator('.music-credit a').evaluate('(link) => new URL(link.href).pathname') == '/archive/music/RIGHTS.md', 'The recording rights link also remains inside the deployment base')
+                sub.screenshot(path=str(OUT/'music-subpath.png'))
+                sub.locator('#music-play').click(); sub.locator('#music-close').click()
+                open_reader(sub); reader_ready(sub,[None,1]); jump(sub,6); reader_ready(sub,[6,7])
                 check(sub.locator('#reader-original').get_attribute('href') == '/archive/books/zh-0087_read.pdf', 'Subpath original link resolves within the deployed base')
                 original = sub.request.get(base+'books/zh-0087_read.pdf')
                 check(original.ok and hashlib.sha256(original.body()).hexdigest() == '920b86d066334e653be487236e7eed9edb5824b62dccf7dd1700337bb64f716b', 'The deployed original PDF is byte-identical to the licensed source version')
@@ -611,7 +711,8 @@ try:
                 check(any('/archive/assets/pdf.worker' in request for request in subrequests), 'The real module worker also loads under the deployment base')
                 asset_paths = ['pdfjs/cmaps/UniGB-UTF16-H.bcmap','pdfjs/standard_fonts/LiberationSans-Regular.ttf','pdfjs/standard_fonts/LICENSE_LIBERATION',
                                'pdfjs/wasm/openjpeg.wasm','vendor/README.md','vendor/quickjs-LICENSE.txt','vendor/pdfjs-quickjs-LICENSE.txt',
-                               'vendor/liberation-fonts-1.07.4-source.tar.gz','vendor/pdfjs-liberation-ttx-source.tar.gz']
+                               'vendor/liberation-fonts-1.07.4-source.tar.gz','vendor/pdfjs-liberation-ttx-source.tar.gz',
+                               'music/meditation-01.mp3','music/meditation-02.mp3','music/RIGHTS.md','music/CC-BY-4.0.txt','music/source-evidence.json']
                 verified_assets = []
                 for asset in asset_paths:
                     response = sub.request.get(base+asset)
@@ -631,11 +732,28 @@ try:
             with tarfile.open(editable) as archive:
                 manifest = json.load(archive.extractfile('pdfjs-liberation-source/manifest.json'))
                 check(all(hashlib.sha256((ROOT/'public/pdfjs/standard_fonts'/name).read_bytes()).hexdigest()==row['sha256'] for name,row in manifest.items()), 'The font-source manifest corresponds to every deployed Liberation Sans variant')
-            check(not external, 'No remote runtime fonts, textures, models, or API requests')
+            music_evidence = json.loads((ROOT/'public/music/source-evidence.json').read_text())
+            expected_tracks = {
+                'meditation-01.mp3': ('ac1332a12fe020cbeee206c7f33a82e29109d5ce63636e3302454e3bdfc36187', 7042622, 'USUAN1100163'),
+                'meditation-02.mp3': ('4e7ead76cfdda0979ff7d771fbbc3dbb312ca80ce25b78f3cdcaef07fcc7c2da', 8261798, 'USUAN1100162'),
+            }
+            catalogue_isrc = {record['filename']: record['isrc'] for record in music_evidence['catalog_records']}
+            for track in music_evidence['tracks']:
+                expected_hash, expected_bytes, expected_isrc = expected_tracks[track['file']]
+                audio_bytes = (ROOT/'public/music'/track['file']).read_bytes()
+                check(hashlib.sha256(audio_bytes).hexdigest() == track['sha256'] == expected_hash and len(audio_bytes) == track['bytes'] == expected_bytes, f"Licensed recording bytes match the audited source: {track['file']}")
+                source_name = 'Meditation Impromptu 01.mp3' if track['file'].endswith('01.mp3') else 'Meditation Impromptu 02.mp3'
+                check(catalogue_isrc[source_name] == expected_isrc and track['tags']['artist'] == 'Kevin MacLeod', f"Creator and ISRC evidence remain attached to: {track['file']}")
+            license_bytes = (ROOT/'public/music/CC-BY-4.0.txt').read_bytes()
+            check(hashlib.sha256(license_bytes).hexdigest() == music_evidence['license_file']['sha256'] == '9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411', 'The local CC BY 4.0 legal code matches the recorded canonical download')
+            rights = (ROOT/'public/music/RIGHTS.md').read_text()
+            check(all(term in rights for term in ['Musical work', 'Sound recording', 'Kevin MacLeod', 'CC BY 4.0', 'not transcoded']), 'Music rights record distinguishes the work, recording, license, credit and unchanged bytes')
+            music_observations['licensed_assets'] = [{'file':name,'sha256':values[0],'bytes':values[1],'isrc':values[2]} for name,values in expected_tracks.items()]
+            check(not external, 'No remote runtime fonts, textures, models, audio, or API requests')
             check(not errors, 'No browser or WebGL console errors')
             result = {'status': 'passed', 'checks': len(passed), 'books': count, 'browser': browser.version,
                       'platform': platform.system(), 'passed': passed, 'errors': errors, 'external_requests': external,
-                      'expected_errors': expected_errors, 'pdf_observations': pdf_observations}
+                      'expected_errors': expected_errors, 'pdf_observations': pdf_observations, 'music_observations': music_observations}
             (OUT / 'results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
             print(json.dumps({k: result[k] for k in ['status','checks','books','browser','platform','errors','external_requests','expected_errors']}, ensure_ascii=False))
         finally:

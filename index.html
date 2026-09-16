@@ -38,10 +38,21 @@
         <div class="top-note"><span class="tiny-line"></span> A SANCTUARY FOR EVERY STORY</div>
         <div class="top-actions">
           <span class="online"><i></i>档案馆已连接</span>
+          <button class="music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false" aria-label="打开背景音乐"><span aria-hidden="true">♪</span><span>声景</span></button>
           <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-controls="library-sidebar" aria-expanded="true" aria-label="收起信息侧栏" title="收起信息侧栏"><svg aria-hidden="true"><use href="#i-sidebar"/></svg><span>收起侧栏</span></button>
           <button id="fullscreen" class="icon-button" type="button" aria-label="进入全屏" title="全屏"><svg><use href="#i-expand"/></svg></button>
         </div>
       </header>
+      <section id="music-panel" class="music-panel" aria-labelledby="music-heading" data-state="idle" data-track="0" hidden>
+        <header><div><p>ARCHIVE SOUNDSCAPE</p><h2 id="music-heading">钢琴声景</h2></div><button id="music-close" type="button" aria-label="关闭背景音乐面板">×</button></header>
+        <strong id="music-title">Meditation Impromptu 01</strong>
+        <label for="music-track">曲目<select id="music-track"><option value="0">Meditation Impromptu 01</option><option value="1">Meditation Impromptu 02</option></select></label>
+        <div class="music-actions"><button id="music-play" type="button" aria-pressed="false">播放</button><button id="music-mute" type="button" aria-pressed="false">静音</button></div>
+        <label for="music-volume">音量<input id="music-volume" type="range" min="0" max="1" step="0.05" value="0.35" /></label>
+        <p id="music-status" role="status" aria-live="polite">不会自动播放；两首曲目按顺序循环。</p>
+        <p class="music-credit">“Meditation Impromptu” · Kevin MacLeod · <a href="music/RIGHTS.md" target="_blank" rel="noopener">CC BY 4.0 / 权利记录 ↗</a></p>
+        <audio id="music-audio" preload="none"></audio>
+      </section>
       <div id="library-sidebar" class="sidebar">
       <section class="intro" aria-labelledby="title">
         <p class="eyebrow"><span>EST. 2186</span><b> / </b> DEEP SPACE</p>
@@ -95,7 +106,7 @@
       <section id="reader" aria-labelledby="reader-title" aria-busy="false" data-state="closed" hidden>
         <header class="reader-header">
           <div><p class="eyebrow">READING ROOM / 真实 PDF</p><h2 id="reader-title"></h2><p id="reader-credit"></p></div>
-          <button id="reader-close" type="button">关闭阅读 <span aria-hidden="true">×</span></button>
+          <div class="reader-header-actions"><button class="reader-music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false" aria-label="打开背景音乐">♪ 声景</button><button id="reader-close" type="button">关闭阅读 <span aria-hidden="true">×</span></button></div>
         </header>
         <footer class="reader-footer">
           <div class="reader-controls">

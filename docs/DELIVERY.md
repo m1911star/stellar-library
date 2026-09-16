@@ -161,8 +161,50 @@
 | C09 | 新鲜 dist + 独立 `/archive/` 构建经过真实 HTTP；本地 worker/字体/CMap/WASM/许可源码 |
 | C10 | 404、损坏、密码、超尺寸明确反馈，可关闭、重试恢复并继续浏览 |
 
-范围仍是已列明的浏览器、样本与模拟设备；未实现 OCR、文本选择、所有 PDF 特性、物理手机/Safari 或低端 GPU 认证。3D 像素不能替代标准原文工具的可访问性。音乐尚未完成，核心阶段完成不等于整个目标完成。
+阶段 5 当时的范围仍是已列明的浏览器、样本与模拟设备；未实现 OCR、文本选择、所有 PDF 特性、物理手机/Safari 或低端 GPU 认证。3D 像素不能替代标准原文工具的可访问性。当时音乐尚未完成，随后由下列阶段 6 交付。
 
-## 待继续
+## 阶段 6 — 授权钢琴声景与最终整体交付
 
-阶段 6：核验并接入钢琴音源，完成播放/暂停/静音/音量/选曲/后台与拒播检查，再重新执行阅读加音乐的全量回归、最终文档与提交清单。
+完成日期：2026-09-16。Commit message：`feat(soundscape): deliver licensed piano music and final regression`。
+
+### 音源与权利
+
+从 Kevin MacLeod 的 Incompetech 目录选取同一原创钢琴作品的两个音轨。目录以 “Music by Kevin MacLeod” 发布实际 MP3，并为所选曲目生成 CC BY 4.0 署名；文件内嵌 title/artist 标签也指向 Kevin MacLeod，未列第三方演奏者或唱片公司。许可的对象是可下载音轨本身，不以“古典作品可能公版”推定录音权利。
+
+| 本地文件 | 标题 / ISRC | 时长 / 字节 | SHA-256 |
+| --- | --- | --- | --- |
+| `meditation-01.mp3` | Meditation Impromptu 01 / USUAN1100163 | 212.820 s / 7,042,622 | `ac1332a12fe020cbeee206c7f33a82e29109d5ce63636e3302454e3bdfc36187` |
+| `meditation-02.mp3` | Meditation Impromptu 02 / USUAN1100162 | 249.104 s / 8,261,798 | `4e7ead76cfdda0979ff7d771fbbc3dbb312ca80ce25b78f3cdcaef07fcc7c2da` |
+
+两份文件仅改本地文件名，未转码、剪辑或标准化。`ffprobe` 记录时长/bitrate/title/artist，`ffmpeg` 完整解码到 null sink 无错误；最终浏览器回归也让两首真实文件的 `currentTime` 前进。没有声称完成主观音质或物理扬声器试听。[探针/完整解码日志](evidence/stage-6/audio-probe.txt)。作品/具体录音区分、出处、必需署名、哈希与限制见[权利记录](../public/music/RIGHTS.md)，来源目录原始字段见 [`source-evidence.json`](../public/music/source-evidence.json)，官方 CC BY 4.0 legal code 以本地文件保存。
+
+### 最小播放器
+
+- 一个原生 `HTMLAudioElement`，没有 Web Audio、播放器依赖或第二路声音。页面打开/展开面板均不设置 `src`、不下载、不调用 `play()`；用户点按后只加载所选 MP3。
+- 面板提供播放/暂停、静音、音量和两曲选择；曲目结束按顺序循环。切歌暂停并移除旧源，再用同一元素加载新源。音乐不接管 Three.js 调度、场景暂停、光照、相机或阅读状态。
+- 只把静音/音量写入 `localStorage`；刷新后恢复偏好但不恢复源或播放。进入阅读后标题栏仍能打开同一面板，换书与关闭阅读不新建或停止用户已播放的音乐。
+- `visibilitychange` 隐藏时暂停，显示时仅恢复隐藏前确实播放的状态；用户主动暂停不会误恢复。拒绝的 `play()` Promise 和 404 都留在音乐面板，提示重试且不触发全局错误；失败源可用同一按钮恢复。
+- 桌面、阅读和 390×844 模拟触屏均检查；主要播放/静音按钮为 44 CSS px。[桌面](evidence/stage-6/music-player.png) / [阅读中](evidence/stage-6/music-reader.png) / [移动端](evidence/stage-6/music-mobile.png)
+
+### 最终验证
+
+1. `npm run typecheck && npm run build && npm test` 串行通过，**273 项**；macOS、Node 24.14.1、Python Playwright 1.60.0 / Chromium 148.0.7778.96。没有新增 npm 依赖。[完整日志](evidence/stage-6/validation.txt) / [结构化结果](evidence/stage-6/results.json)
+2. 两首真实 MP3 都在用户动作后由同一个元素播放；暂停停表、切歌换源、合成 `ended` 生命周期从第 2 首回到第 1 首。加载前无 music 请求；最终首页只有 JS/CSS **705,894 bytes**（简单 HTTP、未 gzip、不含 HTML），没有 PDF/reader/worker/音频预载。
+3. 音量 0.55 与静音偏好经 reload 保留，但 reload 后 `src` 为空且不播放/请求。阅读期间音乐继续，关闭阅读也继续；音乐拒播后真实 PDF 仍进入 ready。
+4. 受控 hidden/visible 分支验证播放中音乐暂停/恢复，以及用户已暂停时不恢复。headless 标签页无法产生可信 OS 后台状态，因此该项明确属于生命周期模拟；未声称 iOS/Android 锁屏或浏览器节能策略实测。
+5. 404 音频产生明确的局部提示，撤销故障后同按钮播放成功。最终结果中的两个 expected 404 分别是有意的 PDF missing fixture 和音频 missing fixture；没有其它页面、媒体、WebGL 或控制台错误。
+6. `/archive/` 静态站点实际从 `/archive/music/meditation-01.mp3` 播放，权利链接也留在 base 内；两份 MP3、权利记录、来源 JSON 和本地 legal code 与 `public/` 逐字节相同，所有运行时请求都留在本地部署 origin。[子路径画面](evidence/stage-6/music-subpath.png) / [构建日志](evidence/stage-6/subpath-build.txt)
+7. 阅读 C01–C10、固定翻页镜头、全屏侧栏、12 轮资源回收和字体源码核验在同一最终套件中全部重跑，无回退。
+
+### 阶段提交清单
+
+| 阶段 | Commit | 内容 |
+| --- | --- | --- |
+| 1 | `4338214` | 真实中文 PDF、TS/PDF.js 本地基线和 3D 可读性 |
+| 2 | `08969de` | 单/双页完整阅读、有界可取消缓存与错误样本 |
+| 3 | `490804a` | 3D 正反页动画、共享状态恢复与增量 TS 迁移 |
+| 4 | `3809058` | 装帧、鼠标/触屏拖页和移动端精修 |
+| 5 | `ade8e68` | 固定翻页镜头、全屏侧栏、C01–C10 与静态许可交付 |
+| 6 | 本提交 | 两首授权钢琴录音、单实例播放器及 273 项最终回归 |
+
+本次目标到此结束。未实现且未作为交付宣称：小人角色、物理设备/Safari/低端 GPU 或锁屏音频认证、OCR/文本层、注释/搜索/云同步、任意 PDF 上传、音频淡入淡出/空间化/Media Session、Service Worker 离线缓存。角色继续留在计划最后，需用户另行启动。

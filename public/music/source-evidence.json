@@ -1,0 +1,63 @@
+{
+  "checked_on": "2026-09-16",
+  "catalog_url": "https://incompetech.com/music/royalty-free/music.html",
+  "catalog_data_url": "https://incompetech.com/music/royalty-free/pieces.json",
+  "license_selector_url": "https://incompetech.com/music/royalty-free/licenses/",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "publisher_heading": "Music by Kevin MacLeod",
+  "attribution_template": "\"{title}\" Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 4.0 License\nhttp://creativecommons.org/licenses/by/4.0/",
+  "tracks": [
+    {
+      "file": "meditation-01.mp3",
+      "sha256": "ac1332a12fe020cbeee206c7f33a82e29109d5ce63636e3302454e3bdfc36187",
+      "bytes": 7042622,
+      "duration_seconds": 212.82,
+      "bit_rate": 264735,
+      "tags": {
+        "title": "Meditation Impromptu 01",
+        "artist": "Kevin MacLeod"
+      }
+    },
+    {
+      "file": "meditation-02.mp3",
+      "sha256": "4e7ead76cfdda0979ff7d771fbbc3dbb312ca80ce25b78f3cdcaef07fcc7c2da",
+      "bytes": 8261798,
+      "duration_seconds": 249.104,
+      "bit_rate": 265328,
+      "tags": {
+        "title": "Meditation Impromptu 02",
+        "artist": "Kevin MacLeod"
+      }
+    }
+  ],
+  "catalog_records": [
+    {
+      "title": "Meditation Impromptu 01",
+      "filename": "Meditation Impromptu 01.mp3",
+      "length": "00:03:32",
+      "instruments": "Piano",
+      "description": "A single piano impromptu in D flat Major, broken into three files for easier downloading. This piece was made because many people were using my music as background for hypnosis and meditation products. This is a very very calming (and long) piano piece designed for just that. There is nothing startling contained in this piece... only light flowing melodies. ",
+      "feel": "Relaxed, Calming",
+      "uploaded": "2005-01-01",
+      "isrc": "USUAN1100163",
+      "collection": "27"
+    },
+    {
+      "title": "Meditation Impromptu 02",
+      "filename": "Meditation Impromptu 02.mp3",
+      "length": "00:04:09",
+      "instruments": "Piano",
+      "description": "A single piano impromptu in D flat Major, broken into three files for easier downloading. This piece was made because many people were using my music as background for hypnosis and meditation products. This is a very very calming (and long) piano piece designed for just that. There is nothing startling contained in this piece... only light flowing melodies.",
+      "feel": "Relaxed, Calming",
+      "uploaded": "2005-01-01",
+      "isrc": "USUAN1100162",
+      "collection": "27"
+    }
+  ],
+  "license_file": {
+    "file": "CC-BY-4.0.txt",
+    "sha256": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411",
+    "bytes": 18657,
+    "download_url": "https://creativecommons.org/licenses/by/4.0/legalcode.txt"
+  }
+}

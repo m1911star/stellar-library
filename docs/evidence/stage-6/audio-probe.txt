@@ -1,0 +1,36 @@
+Audio integrity and decode evidence — 2026-09-16
+
+$ ffprobe public/music/meditation-01.mp3
+{
+    "format": {
+        "filename": "public/music/meditation-01.mp3",
+        "duration": "212.819592",
+        "size": "7042622",
+        "bit_rate": "264735",
+        "tags": {
+            "title": "Meditation Impromptu 01",
+            "artist": "Kevin MacLeod"
+        }
+    }
+}
+$ ffmpeg -v error -i public/music/meditation-01.mp3 -f null -
+full decode: PASS
+sha256: ac1332a12fe020cbeee206c7f33a82e29109d5ce63636e3302454e3bdfc36187
+
+$ ffprobe public/music/meditation-02.mp3
+{
+    "format": {
+        "filename": "public/music/meditation-02.mp3",
+        "duration": "249.103673",
+        "size": "8261798",
+        "bit_rate": "265328",
+        "tags": {
+            "title": "Meditation Impromptu 02",
+            "artist": "Kevin MacLeod"
+        }
+    }
+}
+$ ffmpeg -v error -i public/music/meditation-02.mp3 -f null -
+full decode: PASS
+sha256: 4e7ead76cfdda0979ff7d771fbbc3dbb312ca80ce25b78f3cdcaef07fcc7c2da
+
