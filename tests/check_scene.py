@@ -1,6 +1,11 @@
-"""Browser smoke check: npm run build && npm test. Uses Python Playwright, no test framework."""
+"""Browser regression: npm run typecheck && npm run build && npm test. No extra test framework."""
+import hashlib
 import json
 import platform
+import subprocess
+import tarfile
+from statistics import median
+from time import perf_counter
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -49,6 +54,11 @@ def ready(page, url, expected_http_error=False):
     page.wait_for_timeout(350)
 
 
+def fullscreen_state(page, active):
+    # Native fullscreenElement can change before the queued fullscreenchange UI handler runs.
+    page.wait_for_function('''(active) => !!document.fullscreenElement === active && document.querySelector('#fullscreen').getAttribute('aria-label') === (active ? '退出全屏' : '进入全屏')''', arg=active)
+
+
 def reader_ready(page, shown=None):
     page.wait_for_selector('#reader[data-state="ready"]', timeout=30000)
     if shown is not None:
@@ -72,6 +82,13 @@ def reader_stats(page):
 
 def released(page):
     page.wait_for_function('document.querySelector("#reader").dataset.state === "closed" && ["textureCount", "textureBytes", "activeRenders", "pendingTasks"].every(key => Number(document.querySelector("#reader").dataset[key]) === 0)')
+
+
+def workers_released(page):
+    deadline = perf_counter() + 5
+    while page.workers and perf_counter() < deadline:
+        page.wait_for_timeout(20)
+    check(not page.workers, 'The real PDF Web Worker terminates after cleanup')
 
 
 server = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=str(ROOT / 'dist')))
@@ -177,12 +194,29 @@ try:
             check(page.locator('html').get_attribute('data-view') == 'atrium', 'Keyboard view shortcut works')
             page.keyboard.press('Home')
             check(page.locator('html').get_attribute('data-view') == 'overview', 'Keyboard home restores overview')
+            normal_width = canvas.bounding_box()['width']
+            page.locator('#sidebar-toggle').click()
+            check(page.locator('#library-sidebar').evaluate('(sidebar) => sidebar.hidden && sidebar.inert'), 'Sidebar can be collapsed without leaving invisible focus targets')
+            check(page.locator('#sidebar-toggle').get_attribute('aria-expanded') == 'false' and canvas.bounding_box()['width'] > normal_width, 'Collapsed sidebar has a truthful toggle and gives its space back to the scene')
+            page.locator('#sidebar-toggle').press('Enter')
+            check(not page.locator('#library-sidebar').evaluate('(sidebar) => sidebar.hidden') and page.locator('#sidebar-toggle').get_attribute('aria-expanded') == 'true', 'Keyboard can expand the information sidebar again')
+            check(page.locator('html').get_attribute('data-motion') == 'paused' and page.locator('html').get_attribute('data-view') == 'overview', 'Sidebar controls preserve camera mode and pause preference')
             if page.evaluate('document.fullscreenEnabled'):
                 page.locator('#fullscreen').click()
-                page.wait_for_function('!!document.fullscreenElement')
+                fullscreen_state(page, True)
                 check(page.locator('#fullscreen').get_attribute('aria-label') == '退出全屏', 'Fullscreen opens with a matching accessible label')
-                page.locator('#fullscreen').click()
-                page.wait_for_function('!document.fullscreenElement')
+                check(page.locator('#library-sidebar').evaluate('(sidebar) => sidebar.hidden'), 'Entering fullscreen automatically collapses the information sidebar')
+                page.screenshot(path=str(OUT / 'fullscreen-collapsed.png'))
+                page.locator('#sidebar-toggle').click()
+                check(not page.locator('#library-sidebar').evaluate('(sidebar) => sidebar.hidden'), 'Sidebar can still be expanded manually while fullscreen')
+                page.locator('#fullscreen').click(); fullscreen_state(page, False)
+                check(not page.locator('#library-sidebar').evaluate('(sidebar) => sidebar.hidden'), 'Leaving fullscreen restores the prior expanded sidebar preference')
+                page.locator('#sidebar-toggle').click()
+                page.locator('#fullscreen').click(); fullscreen_state(page, True)
+                page.locator('#sidebar-toggle').click()
+                page.locator('#fullscreen').click(); fullscreen_state(page, False)
+                check(page.locator('#library-sidebar').evaluate('(sidebar) => sidebar.hidden'), 'Leaving fullscreen also restores a previously collapsed sidebar instead of forcing it open')
+                page.locator('#sidebar-toggle').click()
             page.set_viewport_size({'width': 1280, 'height': 720})
             page.locator('#reset').click()
             page.wait_for_timeout(350)
@@ -310,6 +344,7 @@ try:
             normal.locator('#read-book').click(); reader_ready(normal, [None, 1]); jump(normal, 6); reader_ready(normal, [6, 7])
             normal_canvas = normal.locator('#world')
             before_turn = normal_canvas.screenshot()
+            fixed_turn_camera = normal.evaluate('window.__viewer.getState().camera')
             normal.locator('#reader-next').click(); normal.wait_for_selector('#reader[data-state="turning"]')
             check(normal.locator('#reader').get_attribute('data-page') == '6', 'A normal flip keeps the old authoritative page until its terminal frame')
             check(normal.locator('#reader').get_attribute('data-flip-front') == '7' and normal.locator('#reader').get_attribute('data-flip-back') == '8', 'Forward sheet uses old right PDF page 7 and new left PDF page 8')
@@ -317,8 +352,10 @@ try:
             normal.evaluate('for (let i = 0; i < 8; i++) document.querySelector("#reader-next").click()')
             normal.wait_for_function('Number(document.querySelector("#reader").dataset.turnProgress) > 0.15')
             normal.screenshot(path=str(OUT / 'pdf-turn-front.png'))
+            check(normal.evaluate('window.__viewer.getState().camera') == fixed_turn_camera, 'Turning the front of the sheet keeps the reading camera completely fixed')
             normal.wait_for_function('Number(document.querySelector("#reader").dataset.turnProgress) > 0.68')
             normal.screenshot(path=str(OUT / 'pdf-turn-back.png'))
+            check(normal.evaluate('window.__viewer.getState().camera') == fixed_turn_camera, 'The back half of a turn does not pull the book away from the reader either')
             reader_ready(normal, [8, 9])
             check(normal.locator('#reader').get_attribute('data-page') == '8', 'The completed flip commits exactly one target spread despite repeated clicks')
             normal.screenshot(path=str(OUT / 'pdf-turn-complete.png'))
@@ -360,10 +397,12 @@ try:
             normal.locator('#read-book').click(); reader_ready(normal); jump(normal, 6); reader_ready(normal, [6,7])
             normal.screenshot(path=str(OUT / 'pdf-bound-book.png'))
             before_drag = normal_canvas.screenshot()
+            fixed_drag_camera = normal.evaluate('window.__viewer.getState().camera')
             rect = normal_canvas.bounding_box(); x = rect['x'] + rect['width'] * 0.82; y = rect['y'] + rect['height'] * 0.55
             normal.mouse.move(x,y); normal.mouse.down(); normal.mouse.move(x-rect['width']*0.36,y,steps=12)
             normal.wait_for_selector('#reader[data-state="dragging"]'); normal.wait_for_timeout(80)
             check(normal.locator('#reader').get_attribute('data-page') == '6', 'Holding a curved page does not prematurely commit the next page')
+            check(normal.evaluate('window.__viewer.getState().camera') == fixed_drag_camera, 'Mouse-held page curvature never retreats or reframes the camera')
             held_frames = normal.evaluate('window.__viewer.getState().frames'); normal.wait_for_timeout(180)
             check(held_frames == normal.evaluate('window.__viewer.getState().frames'), 'A held, unmoving drag does not spin the render loop')
             normal.screenshot(path=str(OUT / 'pdf-drag-held.png'))
@@ -499,13 +538,106 @@ try:
             open_reader(race); reader_ready(race, [None, 1]); race.wait_for_timeout(250)
             check(race.locator('#reader').get_attribute('data-total') == '1', 'Late old document cannot overwrite the replacement session')
             race.locator('#reader-close').click(); released(race); race_context.close()
+
+            # Repeated sessions exercise real GPU texture counters and worker lifetimes, not JS heap guesses.
+            profile_context = browser.new_context(viewport={'width':1440,'height':900},reduced_motion='no-preference')
+            profile = profile_context.new_page(); ready(profile,url); profile.locator('#control').click()
+            initial_resources = profile.evaluate('performance.getEntriesByType("resource").map(e => ({name:new URL(e.name).pathname,bytes:e.encodedBodySize,ms:e.duration}))')
+            check(not any('/books/' in e['name'] or 'reader-' in e['name'] or 'pdf.worker' in e['name'] for e in initial_resources), 'Initial application resource timing contains no reader, document or PDF worker')
+            profile.locator('[data-book="1"]').click(); profile.wait_for_timeout(1100)
+            baseline_textures = profile.evaluate('window.__viewer.getState().textures')
+            sessions = []
+            for cycle in range(12):
+                start = perf_counter(); profile.locator('#read-book').click(); reader_ready(profile,[None,1]); open_ms=(perf_counter()-start)*1000
+                check(len(profile.workers) == 1, f'Session {cycle+1}: exactly one real PDF worker')
+                start = perf_counter(); profile.locator('#reader-next').click(); reader_ready(profile,[2,3]); turn_ms=(perf_counter()-start)*1000
+                if cycle % 2:
+                    profile.locator('#reader-layout').select_option('single'); reader_ready(profile,[2]); jump(profile,9)
+                    profile.locator('#reader-zoom').select_option('2'); reader_ready(profile,[9])
+                else:
+                    jump(profile,10); reader_ready(profile,[10,None])
+                stats = reader_stats(profile)
+                profile.locator('#reader-close').click(); released(profile); workers_released(profile)
+                gpu = profile.evaluate('window.__viewer.getState()')
+                sessions.append({'open_ms':round(open_ms,1),'turn_ms':round(turn_ms,1),'peak_pages':stats['peakPages'],'peak_bytes':stats['peakBytes'],
+                                 'closed_textures':gpu['textures'],'closed_geometries':gpu['geometries'],'closed_workers':len(profile.workers)})
+            check(all(s['closed_textures']==baseline_textures and s['closed_workers']==0 and s['peak_pages']<=6 and s['peak_bytes']<=48*1024*1024 for s in sessions), 'Twelve mixed open/turn/zoom/close sessions do not accumulate textures, workers or page buffers')
+            check(len({s['closed_geometries'] for s in sessions}) == 1, 'The reusable reading mesh does not accumulate geometries across sessions')
+            pdf_observations['sessions'] = sessions
+            pdf_observations['timing'] = {'cold_open_ms':sessions[0]['open_ms'],'warm_open_median_ms':median(s['open_ms'] for s in sessions[1:]),
+                                          'turn_median_ms':median(s['turn_ms'] for s in sessions),'includes':'Playwright input/waits and normal opening/turn animation, local HTTP, not a device benchmark',
+                                          'initial_resources':initial_resources}
+            # Headless Chromium reports every tab visible; control visibility explicitly and label it as simulation.
+            profile.locator('#control').click()
+            profile.evaluate('''Object.defineProperty(document,'hidden',{configurable:true,get:()=>document.documentElement.dataset.testHidden==='true'});
+                document.documentElement.dataset.testHidden='true'; document.dispatchEvent(new Event('visibilitychange'));''')
+            stopped = profile.evaluate('window.__viewer.getState().frames'); profile.wait_for_timeout(180)
+            check(stopped == profile.evaluate('window.__viewer.getState().frames'), 'A controlled hidden-page event parks the shared scene scheduler')
+            profile.evaluate('document.documentElement.dataset.testHidden="false"; document.dispatchEvent(new Event("visibilitychange"))'); profile.wait_for_timeout(180)
+            check(profile.evaluate('window.__viewer.getState().frames') > stopped, 'Visibility restoration resumes a previously playing scene')
+            profile.locator('#control').click(); profile.locator('#read-book').click(); reader_ready(profile,[None,1])
+            profile.locator('#reader-next').click(); profile.wait_for_selector('#reader[data-state="turning"]')
+            profile.evaluate('document.documentElement.dataset.testHidden="true"; document.dispatchEvent(new Event("visibilitychange"))')
+            hidden_progress = profile.locator('#reader').get_attribute('data-turn-progress'); profile.wait_for_timeout(180)
+            check(hidden_progress == profile.locator('#reader').get_attribute('data-turn-progress'), 'A hidden reading page does not advance its turn animation')
+            profile.evaluate('document.documentElement.dataset.testHidden="false"; document.dispatchEvent(new Event("visibilitychange"))'); reader_ready(profile,[2,3])
+            profile.evaluate('delete document.hidden; delete document.documentElement.dataset.testHidden; document.dispatchEvent(new Event("visibilitychange"))')
+            lifecycle = profile_context.new_cdp_session(profile)
+            lifecycle.send('Page.setWebLifecycleState',{'state':'frozen'}); lifecycle.send('Page.setWebLifecycleState',{'state':'active'})
+            profile.locator('#reader-next').click(); reader_ready(profile,[4,5])
+            check(True, 'Reading remains usable after native Chromium freeze/active lifecycle transitions')
+            profile.locator('#reader-close').click(); released(profile); workers_released(profile); lifecycle.detach(); profile_context.close()
+
+            # Build another real static site under /archive/, without overwriting the primary dist/.
+            subpath_site = OUT / 'subpath-site'
+            with (OUT / 'subpath-build.log').open('w') as log:
+                subprocess.run(['node','node_modules/vite/bin/vite.js','build','--base=/archive/','--outDir',str(subpath_site/'archive')],cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
+            subserver = ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(subpath_site)))
+            subthread = Thread(target=subserver.serve_forever,daemon=True); subthread.start()
+            try:
+                sub_context = browser.new_context(viewport={'width':1200,'height':800},reduced_motion='reduce')
+                sub = sub_context.new_page(); subrequests = []
+                sub.on('request',lambda request: subrequests.append(request.url))
+                base = f'http://127.0.0.1:{subserver.server_port}/archive/'
+                ready(sub,base); open_reader(sub); reader_ready(sub,[None,1]); jump(sub,6); reader_ready(sub,[6,7])
+                check(sub.locator('#reader-original').get_attribute('href') == '/archive/books/zh-0087_read.pdf', 'Subpath original link resolves within the deployed base')
+                original = sub.request.get(base+'books/zh-0087_read.pdf')
+                check(original.ok and hashlib.sha256(original.body()).hexdigest() == '920b86d066334e653be487236e7eed9edb5824b62dccf7dd1700337bb64f716b', 'The deployed original PDF is byte-identical to the licensed source version')
+                sub.screenshot(path=str(OUT/'pdf-subpath.png'))
+                sub.locator('#reader-close').click(); released(sub)
+                sub.route('**/books/zh-0087_read.pdf',lambda route: route.fulfill(path=str(fixtures/'even.pdf'),content_type='application/pdf'))
+                sub.locator('#read-book').click(); reader_ready(sub,[None,1])
+                check(any('/archive/pdfjs/standard_fonts/' in request for request in subrequests), 'The PDF renderer actually fetches its standard font from the deployed subpath')
+                check(any('/archive/assets/pdf.worker' in request for request in subrequests), 'The real module worker also loads under the deployment base')
+                asset_paths = ['pdfjs/cmaps/UniGB-UTF16-H.bcmap','pdfjs/standard_fonts/LiberationSans-Regular.ttf','pdfjs/standard_fonts/LICENSE_LIBERATION',
+                               'pdfjs/wasm/openjpeg.wasm','vendor/README.md','vendor/quickjs-LICENSE.txt','vendor/pdfjs-quickjs-LICENSE.txt',
+                               'vendor/liberation-fonts-1.07.4-source.tar.gz','vendor/pdfjs-liberation-ttx-source.tar.gz']
+                verified_assets = []
+                for asset in asset_paths:
+                    response = sub.request.get(base+asset)
+                    source_bytes = (ROOT/'public'/asset).read_bytes()
+                    check(response.ok and response.body() == source_bytes, f'Subpath serves exact local resource bytes: {asset}')
+                    verified_assets.append({'path':asset,'bytes':len(source_bytes)})
+                check(all(request.startswith(base) for request in subrequests if request.startswith(('http:','https:'))), 'Subpath page never falls back to root-relative assets or an external CDN')
+                pdf_observations['subpath'] = {'base':'/archive/','assets':verified_assets,'runtime_requests':subrequests}
+                sub.locator('#reader-close').click(); released(sub); workers_released(sub); sub_context.close()
+            finally:
+                subserver.shutdown(); subserver.server_close(); subthread.join(timeout=5)
+
+            upstream = ROOT/'public/vendor/liberation-fonts-1.07.4-source.tar.gz'
+            editable = ROOT/'public/vendor/pdfjs-liberation-ttx-source.tar.gz'
+            check(hashlib.sha256(upstream.read_bytes()).hexdigest() == 'ad98b7498dc2992f7f0868f79b65ce4a720a3acdb63ab3f1f1cb6881117a5406', 'Upstream GPL font source archive matches the recorded official release')
+            check(hashlib.sha256(editable.read_bytes()).hexdigest() == '7acdbc4886d3ffe233ec20de7660fe1a4e0106bba2e3e9e49bc2cb78df80224f', 'Editable source for the actual bundled font variant matches its recorded version')
+            with tarfile.open(editable) as archive:
+                manifest = json.load(archive.extractfile('pdfjs-liberation-source/manifest.json'))
+                check(all(hashlib.sha256((ROOT/'public/pdfjs/standard_fonts'/name).read_bytes()).hexdigest()==row['sha256'] for name,row in manifest.items()), 'The font-source manifest corresponds to every deployed Liberation Sans variant')
             check(not external, 'No remote runtime fonts, textures, models, or API requests')
             check(not errors, 'No browser or WebGL console errors')
             result = {'status': 'passed', 'checks': len(passed), 'books': count, 'browser': browser.version,
                       'platform': platform.system(), 'passed': passed, 'errors': errors, 'external_requests': external,
                       'expected_errors': expected_errors, 'pdf_observations': pdf_observations}
             (OUT / 'results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
-            print(json.dumps({k: v for k, v in result.items() if k != 'passed'}, ensure_ascii=False))
+            print(json.dumps({k: result[k] for k in ['status','checks','books','browser','platform','errors','external_requests','expected_errors']}, ensure_ascii=False))
         finally:
             browser.close()
 finally:

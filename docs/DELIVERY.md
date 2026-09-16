@@ -115,6 +115,54 @@
 
 没有物理手机、Safari/WebKit 或低端 GPU 实测，不将模拟触屏称作真机。适合页面会忠实保留横向 PDF 的大面积留白和相对小字号，窄屏细读应放大/平移；不能把不可重排的 PDF 承诺成自适应文字排版。单页仍采用聚焦翻片；关闭过渡为编辑式返回而非全馆空间中的连续飞行。音乐与最终子路径/全量交付检查仍待后续阶段。
 
+## 阶段 5 — 核心验收、固定镜头与静态交付
+
+完成日期：2026-09-16。Commit message：`feat(viewer): stabilize page turns and complete core delivery checks`。
+
+### 用户反馈与实现收尾
+
+- 按用户追加反馈，**移除翻页/持页时的镜头后退**。阅读相机保持固定，只把纸张旋转后的深度限制在可用空间内，避免为躲开纸张而缩远整本书；保留入场/离场的短程过渡。
+- 右上角增加“收起侧栏 / 展开侧栏”；收起时场景使用空出的宽度并移除隐藏焦点目标。进入全屏默认收起，仍能手动展开；退出恢复原先展开/收起状态，不重置视角、暂停或光照。
+- PDF 初始失败立即销毁文档任务，首面尺寸检查用 finally 清理；页面级重试重试所请求页面，不静默跳回首页。生成的 PDF.js 支持目录构建时先清理，避免更新后残留旧资源；不清理书库或人工维护的 vendor 源码。
+- 锁定浏览器验证依赖 `playwright==1.60.0`；正常测试只需其对应 Chromium，不需要字体生成工具。
+
+### 资源许可收尾
+
+实际核对锁定包内 CMap、标准字体、各 WASM 及项目依赖的完整许可，不能仅凭 `pdfjs-dist` 的 Apache-2.0 标签推定每个支持文件同许可。
+
+- Liberation Sans 实际为 **1.07.4 / GPLv2 + 字体例外**。已附官方同版本 SFD 源码发行包；由于 PDF.js 随包 TTF 与原版 TTF 不完全相同，还提供实际四个变体的完整可编辑 TTX、GPL 文本、原字体哈希和重建脚本。
+- `python3 scripts/package-font-sources.py` 用 fontTools 4.63.0 实际重建检查四个变体的字形顺序、全部轮廓与提示指令、水平度量和 cmap 一致；不声称编译后 TTF 字节相同。没有替换或改动运行时字体，不引入跨版本字体风险。
+- Three.js MIT、postprocessing Zlib、QuickJS/包装 MIT 及字体/解码库许可一并保留，完整详情见[静态第三方资源说明](../public/vendor/README.md)。源码包不会被首页自动加载，部署不能省略相关许可与源码文件。
+
+### 验证与观测
+
+1. **干净安装**：`npm ci --no-audit --no-fund` 成功，31 个包；Node 24.14.1。[安装日志](evidence/stage-5/npm-ci.txt)
+2. **串行全链**：`npm run typecheck && npm run build && npm test` 全部通过，**231 项**；macOS、Python Playwright 1.60.0 / Chromium 148.0.7778.96。[日志](evidence/stage-5/validation.txt) / [完整结果](evidence/stage-5/results.json)
+3. **固定构图与全屏**：翻页正面、背面、鼠标持页的相机数组与翻前完全一致；新旧侧栏状态均测试了进全屏、手动展开和退出恢复。[正面](evidence/stage-5/pdf-turn-front.png) / [背面](evidence/stage-5/pdf-turn-back.png) / [全屏收起侧栏](evidence/stage-5/fullscreen-collapsed.png)
+4. **12 轮会话**：混合开书、翻页、尾页、单页/200% 和关闭；每轮开启只有 1 个真实 PDF worker，关闭后均为 **0 个 worker、32 个 renderer 纹理、258 个几何体**。几何体为一次创建后复用，数量没有逐轮上升；最大页缓存 6 槽 / **21,860,352 bytes（20.85 MiB）**。121 页遍历仍保持 6 槽 / 8.39 MiB。
+5. **本地时延样本**：冷开 **811.4 ms**，后续打开中位 **799.7 ms**，翻页中位 **801.05 ms**。包含 Playwright 输入/等待、0.48 秒展书及 0.64 秒翻动，不能当作低端设备性能保证。初始 JS/CSS 合计 **699,830 bytes**（简单 HTTP 服务未 gzip、不含 HTML），没有 reader/worker/PDF 请求。按需栅格化不等于所有服务器都按页传输 PDF 字节；不支持 Range 的服务可返回整个选中文档，但绝不预载全部书库。
+6. **子路径**：另外构建 `captures/checks/subpath-site/archive/`，实际 HTTP 访问 `/archive/`。原文 PDF 哈希与许可记录相同；真实模块 worker 和标准字体从正确子路径取得；中文 CMap、WASM、GPL 文本、第三方通知和两份源码包逐字节一致，没有根路径漏网请求。[画面](evidence/stage-5/pdf-subpath.png) / [子路径构建日志](evidence/stage-5/subpath-build.txt)
+7. **后台边界**：headless Chromium 中新标签/bringToFront 后各标签仍报告 visible，未把它当成后台证据。显式模拟 `document.hidden` / visibilitychange 检查了环境/翻页停帧及恢复；另执行原生 CDP frozen/active 后确认可继续阅读。模拟范围已记录，没有声称 OS 后台驻留实测。
+
+全链无应用或非预期浏览器错误、无外部运行时请求；唯一 404 来自有意的 missing fixture，保存在 expected_errors 而非隐藏。测试也修正了“原生 fullscreenElement 已变、fullscreenchange UI 事件尚未处理”的等待时序：等待真实状态及相应可访问标签，而非放宽功能断言。
+
+### C01–C10 对照
+
+| 标准 | 阶段 5 结论与证据 |
+| --- | --- |
+| C01 | 真实 CC BY 中文 PDF、原文/部署 SHA-256、正文/插图对照、署名与权利文件 |
+| C02 | 1/5/6/10/121 页，单双页顺序、首尾空白、无效跳页、横竖锚点 |
+| C03 | 正反面/终态图像，前后循环像素相同，回拖/pointercancel/touchCancel、多指；镜头固定 |
+| C04 | 桌面与 390×844/320×568/844×390、DPR2 模拟触摸；放大后中文清楚，工具栏不盖正文 |
+| C05 | 迟到旧文档不覆盖新文档，重复命令锁定，加载/翻动/开合中关闭，新视角优先，失败重试 |
+| C06 | 121 页与 12 轮会话的实际页槽/字节/renderer 计数及真实 worker 终止；不是 JS 堆推算显存 |
+| C07 | 原有目录/拾取、四视角、光照、暂停、焦点均保留；侧栏/全屏不改写偏好 |
+| C08 | 普通/reduced-motion、键盘、原生模拟触摸，持页/静读停帧与受控后台检查 |
+| C09 | 新鲜 dist + 独立 `/archive/` 构建经过真实 HTTP；本地 worker/字体/CMap/WASM/许可源码 |
+| C10 | 404、损坏、密码、超尺寸明确反馈，可关闭、重试恢复并继续浏览 |
+
+范围仍是已列明的浏览器、样本与模拟设备；未实现 OCR、文本选择、所有 PDF 特性、物理手机/Safari 或低端 GPU 认证。3D 像素不能替代标准原文工具的可访问性。音乐尚未完成，核心阶段完成不等于整个目标完成。
+
 ## 待继续
 
-阶段 5：C01–C10 全量回归、部署/资源与交付记录；阶段 6：授权钢琴音乐及最终整体交付。
+阶段 6：核验并接入钢琴音源，完成播放/暂停/静音/音量/选曲/后台与拒播检查，再重新执行阅读加音乐的全量回归、最终文档与提交清单。

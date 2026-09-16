@@ -1,0 +1,2 @@
+# Matches the Chromium 148 browser regression evidence; no second test framework.
+playwright==1.60.0

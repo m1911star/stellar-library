@@ -41,6 +41,8 @@ function start() {
     limits: { minPolarDeg: 8, maxPolarDeg: 112, minDist: 4, maxDist: 290 } });
   rig.controls.rotateSpeed = 0.56; rig.controls.zoomSpeed = 0.73;
   const detail = $('#book-detail');
+  const sidebar = $('#library-sidebar'), sidebarToggle = $('#sidebar-toggle');
+  let sidebarOpen = true, sidebarBeforeFullscreen = true, wasFullscreen = false;
   const count = $('#book-count');
   count.textContent = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(world.stats.books);
   count.title = `${world.stats.books.toLocaleString()} 册实际生成的三维藏书`;
@@ -163,6 +165,19 @@ function start() {
     document.documentElement.dataset.lighting = warm ? 'warm' : 'night';
     announce(warm ? '已切换暖光照明' : '已切换星夜照明'); invalidate();
   });
+  function setSidebar(open) {
+    const hadFocus = sidebar.contains(document.activeElement);
+    sidebarOpen = open; sidebar.hidden = !open; sidebar.inert = !open;
+    document.documentElement.dataset.sidebar = open ? 'expanded' : 'collapsed';
+    sidebarToggle.setAttribute('aria-expanded', String(open));
+    const label = open ? '收起信息侧栏' : '展开信息侧栏';
+    sidebarToggle.setAttribute('aria-label', label); sidebarToggle.title = label;
+    sidebarToggle.querySelector('span').textContent = open ? '收起侧栏' : '展开侧栏';
+    if (!open && hadFocus) sidebarToggle.focus();
+    resize(); invalidate();
+  }
+  sidebarToggle.addEventListener('click', () => setSidebar(!sidebarOpen));
+
   const fullscreen = $('#fullscreen');
   if (!document.fullscreenEnabled) fullscreen.hidden = true;
   fullscreen.addEventListener('click', async () => {
@@ -170,7 +185,11 @@ function start() {
     catch { announce('当前浏览器不允许全屏；仍可在窗口中完整探索。'); }
   });
   document.addEventListener('fullscreenchange', () => {
-    fullscreen.setAttribute('aria-label', document.fullscreenElement ? '退出全屏' : '进入全屏'); resize();
+    const isFullscreen = !!document.fullscreenElement;
+    if (isFullscreen && !wasFullscreen) { sidebarBeforeFullscreen = sidebarOpen; setSidebar(false); }
+    else if (!isFullscreen && wasFullscreen) setSidebar(sidebarBeforeFullscreen);
+    wasFullscreen = isFullscreen;
+    fullscreen.setAttribute('aria-label', isFullscreen ? '退出全屏' : '进入全屏'); resize();
   });
 
   // Pointer picking excludes books hidden behind an opaque deck or shelf backing.
@@ -276,7 +295,7 @@ function start() {
     observer.disconnect(); reader?.dispose(); loop.dispose(); post.dispose(); rig.dispose(); world.dispose(); renderer.dispose();
   }, { once: true });
   addEventListener('pageshow', event => { if (event.persisted) loop.setActive(!document.hidden); });
-  updateMotionControl(); document.documentElement.dataset.lighting = 'night';
+  updateMotionControl(); document.documentElement.dataset.lighting = 'night'; setSidebar(true);
   view('overview'); resize(); loop.setActive(!document.hidden);
 }
 

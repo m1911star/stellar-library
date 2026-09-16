@@ -61,6 +61,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   let layout: Layout = 'spread';
   let pages: PdfPages | null = null, source: ReadingDocument | null = null;
   let shown: (PageTexture | null)[] = [], rasterWidth = 0;
+  let failedTarget: number | null = null;
   let retirement: Promise<unknown> = Promise.resolve();
   let snapshot: { position: THREE.Vector3; target: THREE.Vector3; enabled: boolean; focus: HTMLElement | null; canvasLabel: string; pixelRatio: number } | null = null;
 
@@ -125,10 +126,6 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     const width = PAGE_HEIGHT * aspect * (layout === 'spread' ? 2 : 1);
     const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     let distance = Math.max(PAGE_HEIGHT, width / camera.aspect) / (2 * tan) * 1.10 / zoom;
-    if (motion) {
-      const safeDistance = PAGE_HEIGHT * aspect * (layout === 'spread' ? 1.1 : 0.6) + PAGE_HEIGHT / (2 * tan) * 1.08;
-      distance += Math.max(0, safeDistance - distance) * Math.sin(Math.PI * motion.progress);
-    }
     if (travel) distance = travel.out ? travel.fromDistance * (1 + closedFraction() * 0.22)
       : distance * (1 + closedFraction() * 0.12) + PAGE_HEIGHT * aspect * closedFraction() * 0.8;
     const heightInView = distance * tan * 2, widthInView = heightInView * camera.aspect;
@@ -187,6 +184,12 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   function poseTurn() {
     if (!motion) return;
     const width = PAGE_HEIGHT * aspect, progress = motion.progress;
+    const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const distance = Math.max(PAGE_HEIGHT, width * (layout === 'spread' ? 2 : 1) / camera.aspect) / (2 * tan) * 1.10 / zoom;
+    // Keep the reader's framing fixed. Flatten only the sheet's depth into the available margin,
+    // rather than pulling the camera (and both stationary pages) away during every turn.
+    const depth = Math.min(0.18, Math.max(0.05, distance - PAGE_HEIGHT / (2 * tan) * 1.02) / (width * (layout === 'spread' ? 1.1 : 0.6)));
+    const cosine = Math.cos(Math.PI * progress), sine = Math.sin(Math.PI * progress);
     for (const [index, surface] of flipSurfaces.entries()) {
       const height = index === 0 ? PAGE_HEIGHT : Math.min(PAGE_HEIGHT, width / (surface.page?.aspect ?? aspect));
       const contentWidth = index === 0 ? width : height * (surface.page?.aspect ?? aspect);
@@ -195,12 +198,13 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
         const x = surface.base[i * 3] * contentWidth + (layout === 'spread' ? width / 2 : 0);
         const u = (x + (layout === 'single' ? width / 2 : 0)) / width;
         const bend = Math.sin(Math.PI * u) * Math.sin(Math.PI * progress) * width * 0.08;
-        position.setXYZ(i, x, surface.base[i * 3 + 1] * height, bend + surface.offset);
+        const z = bend + surface.offset;
+        position.setXYZ(i, x * cosine - z * sine, surface.base[i * 3 + 1] * height, (x * sine + z * cosine) * depth);
       }
       position.needsUpdate = true; surface.mesh.geometry.computeVertexNormals();
       surface.mesh.geometry.computeBoundingSphere();
     }
-    turning.rotation.y = -Math.PI * progress;
+    turning.rotation.y = 0;
     panel.dataset.turnProgress = String(progress);
     frame();
   }
@@ -208,7 +212,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   function commit(prepared: PreparedPages) {
     const { owner, next, target, mode, width, request } = prepared;
     if (!active || request !== generation || pages !== owner) return;
-    clearTurn(); shown = next; layout = mode; anchor = target; rasterWidth = width;
+    clearTurn(); failedTarget = null; shown = next; layout = mode; anchor = target; rasterWidth = width;
     owner.pin(visiblePages()); paint();
     panel.dataset.page = String(anchor); panel.dataset.layout = layout;
     panel.dataset.pages = JSON.stringify(shown.map(page => page?.number ?? null));
@@ -307,7 +311,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     } catch (error) {
       if (!active || request !== generation || pages !== owner) return;
       if (gesture && drag === gesture) { drag = null; gesture.released = true; releasePointer(gesture); }
-      owner.pin(visiblePages()); state('error', pdfErrorMessage(error));
+      failedTarget = target; owner.pin(visiblePages()); state('error', pdfErrorMessage(error));
     }
   }
 
@@ -369,7 +373,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   function open(documentSource: ReadingDocument, trigger?: HTMLElement | null, artwork?: ReadingCover) {
     const focus = trigger ?? snapshot?.focus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     close(); source = documentSource; cover = artwork ?? cover; active = true; zoom = 1; total = 0; anchor = 1; aspect = 1; rasterWidth = 0;
-    entranceWanted = !reducedMotion.matches; bindingWidth = 0; viewportSize = '';
+    entranceWanted = !reducedMotion.matches; bindingWidth = 0; viewportSize = ''; failedTarget = null;
     if (cover) {
       clothMaterial.color.set('#0e2631').lerp(new THREE.Color(cover.color), 0.18);
       for (const leaf of leaves) { leaf.jacket.material.map = cover.texture; leaf.jacket.material.needsUpdate = true; }
@@ -407,7 +411,14 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
         panel.dataset.total = String(total); element<HTMLInputElement>('reader-jump').max = String(total);
         await show(1);
       } catch (error) {
-        if (active && request === generation) state('error', pdfErrorMessage(error));
+        if (active && request === generation) {
+          entranceWanted = false;
+          const failed = pages; pages = null;
+          if (failed) {
+            retirement = Promise.all([retirement, failed.dispose()]); syncStats(failed);
+          }
+          state('error', pdfErrorMessage(error));
+        }
       }
     })();
   }
@@ -518,7 +529,11 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     if (active) void show(anchor);
   });
   for (const id of ['reader-pan-x', 'reader-pan-y']) element(id).addEventListener('input', frame);
-  element('reader-retry').addEventListener('click', () => { if (source) open(source); });
+  element('reader-retry').addEventListener('click', () => {
+    if (!active || panel.dataset.state !== 'error') return;
+    if (pages && failedTarget !== null) void show(failedTarget);
+    else if (source) open(source);
+  });
   return { open, close, resize, keydown, update, scene, get active() { return active; },
     dispose() {
       close(); toolObserver.disconnect();

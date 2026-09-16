@@ -90,9 +90,12 @@ export class PdfPages {
   async firstAspect() {
     const epoch = this.epoch;
     const pdf = await this.ready; this.guard(epoch);
-    const page = await pdf.getPage(1); this.guard(epoch);
-    const view = this.dimensions(page); page.cleanup();
-    return view.width / view.height;
+    const page = await pdf.getPage(1);
+    try {
+      this.guard(epoch);
+      const view = this.dimensions(page);
+      return view.width / view.height;
+    } finally { page.cleanup(); }
   }
 
   pin(pages: PageTexture[]) {
