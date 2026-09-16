@@ -1,0 +1,411 @@
+// Original procedural architecture. The library and its technologies are fictional.
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+export const CATALOG = [
+  { id: 'A-001', title: '群星航路图谱', english: 'ATLAS OF LOST STARS', category: '星图学 · 探索档案', year: '星历 2186', color: '#8be9df', description: '第一代远航者将陌生的星空逐一命名。那些早已熄灭的星辰，仍在这本图谱中保留着抵达它们的航线。翻开它，就像重新踏上一次没有归期的旅程。' },
+  { id: 'A-002', title: '来自地球的信', english: 'LETTERS FROM EARTH', category: '人类记忆 · 文学典藏', year: '星历 2209', color: '#e8be7d', description: '雨落在屋檐上的声音，厨房里尚未冷却的茶，和一句来不及说完的再见。这些平凡的片段，被离开故乡的人们封存在同一册书里。' },
+  { id: 'A-003', title: '时间折叠手稿', english: 'THE CHRONOFOLD MANUSCRIPT', category: '想象科学 · 禁书珍本', year: '星历 2371', color: '#b4a0e6', description: '一位虚构的时间旅行者，在不同年代写下同一段话。手稿的页码并不连续，却总能在最后一页，遇见尚未发生的开头。' },
+  { id: 'A-004', title: '异星植物索引', english: 'BOTANICA OF OTHER WORLDS', category: '异星博物 · 自然志', year: '星历 2418', color: '#8cceac', description: '在没有太阳的海底开花的森林，依靠极光授粉的藤蔓，以及用一千年展开一片叶子的树。这里收藏着想象中的生命，以及人类对它们的好奇。' },
+  { id: 'A-005', title: '零号文明日志', english: 'CIVILIZATION ZERO', category: '文明考古 · 遗迹档案', year: '纪年未知', color: '#e49d7c', description: '考古队从一颗无人星球的地下，找到了这份日志。它没有记录王朝或战争，只记下了一个文明每天仰望星空时，提出的最后一个问题。' },
+  { id: 'A-006', title: '深空的回声', english: 'ECHOES OF THE SILENT SEA', category: '星际诗篇 · 声音记忆', year: '星历 2492', color: '#8bbcdf', description: '宇宙没有为我们保存声音，但有人把思念写成了诗。这册深空诗集，收录了航行者在漫长静默中，为遥远世界创作的六百种问候。' },
+];
+
+const LEVELS = 7, STORY = 6.8, BAYS = 30, RADIUS = 43.5, START = -2.24, END = 2.24;
+const TAU = Math.PI * 2;
+
+export function createScene({ renderer }) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#060e17');
+  scene.fog = new THREE.FogExp2('#071421', 0.0018);
+  const resources = new Set();
+  const occluders = [], pickables = [], artifacts = [], rings = [];
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const dummy = new THREE.Object3D(), instanceColor = new THREE.Color();
+  let seed = 2186, time = 0, selected = -1, bookCount = 0;
+  const random = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
+  const between = (a, b) => a + (b - a) * random();
+  const standard = (color, roughness = 0.5, metalness = 0.3) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  const metal = standard('#243741', 0.42, 0.65);
+  const edge = standard('#566365', 0.35, 0.7);
+  const backing = standard('#101e28', 0.8, 0.15);
+  const deck = standard('#172934', 0.52, 0.6);
+  const brass = standard('#b49362', 0.36, 0.72);
+  const paper = standard('#b3b1a1', 0.9, 0.0);
+  const volumes = standard('#ffffff', 0.64, 0.05);
+  const peopleMaterial = standard('#a1a6a0', 0.62, 0.15);
+  const cyan = new THREE.MeshStandardMaterial({ color: '#a0e5da', emissive: '#66d6d1', emissiveIntensity: 3.3, roughness: 0.35, metalness: 0.1 });
+  const amber = new THREE.MeshStandardMaterial({ color: '#eed7a8', emissive: '#efb967', emissiveIntensity: 2.1, roughness: 0.35 });
+  const lowGlow = new THREE.MeshStandardMaterial({ color: '#8fc5bc', emissive: '#72bdbb', emissiveIntensity: 0.65, roughness: 0.4 });
+  const ink = new THREE.LineBasicMaterial({ color: '#84c4c2', transparent: true, opacity: 0.45 });
+  const brightLine = new THREE.LineBasicMaterial({ color: new THREE.Color('#6fe6e0').multiplyScalar(2.4), transparent: true, opacity: 0.8 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: '#7cadbb', metalness: 0.1, roughness: 0.17, transparent: true, opacity: 0.09, depthWrite: false, side: THREE.DoubleSide });
+
+  function mesh(geometry, material, parent = scene, x = 0, y = 0, z = 0) {
+    const object = new THREE.Mesh(geometry, material);
+    object.position.set(x, y, z); parent.add(object); return object;
+  }
+  function box(parent, material, x, y, z, w, h, d) {
+    const object = mesh(unitBox, material, parent, x, y, z); object.scale.set(w, h, d); return object;
+  }
+  function batch(parent, material, rows, geometry = unitBox) {
+    const object = new THREE.InstancedMesh(geometry, material, rows.length);
+    rows.forEach(([x, y, z, w, h, d, angle = 0, color], i) => {
+      dummy.position.set(x, y, z); dummy.scale.set(w, h, d); dummy.rotation.set(0, angle, 0); dummy.updateMatrix();
+      object.setMatrixAt(i, dummy.matrix);
+      if (color) object.setColorAt(i, instanceColor.set(color));
+    });
+    object.instanceMatrix.needsUpdate = true;
+    if (object.instanceColor) object.instanceColor.needsUpdate = true;
+    object.computeBoundingSphere(); parent.add(object); return object;
+  }
+  function line(points, material = ink, parent = scene, loop = false) {
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const object = loop ? new THREE.LineLoop(geometry, material) : new THREE.Line(geometry, material);
+    parent.add(object); return object;
+  }
+  function ring(radius, y, material = ink, parent = scene, from = 0, to = TAU) {
+    return line(Array.from({ length: 193 }, (_, i) => {
+      const a = from + (to - from) * i / 192;
+      return new THREE.Vector3(Math.sin(a) * radius, y, -Math.cos(a) * radius);
+    }), material, parent);
+  }
+  function annulus(inner, outer, height, from = 0, to = TAU) {
+    const shape = new THREE.Shape(), n = Math.ceil((to - from) * 32);
+    for (let i = 0; i <= n; i++) {
+      const a = from + (to - from) * i / n;
+      const x = Math.sin(a) * outer, y = Math.cos(a) * outer;
+      if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
+    }
+    for (let i = n; i >= 0; i--) {
+      const a = from + (to - from) * i / n;
+      shape.lineTo(Math.sin(a) * inner, Math.cos(a) * inner);
+    }
+    shape.closePath();
+    const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, steps: 1 });
+    geometry.rotateX(-Math.PI / 2); return geometry;
+  }
+  function signTexture(text, color = '#cfdbd2', width = 1024, height = 96) {
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#11212a'; ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = color; ctx.fillRect(24, 20, 3, height - 40);
+    ctx.font = `400 ${height * 0.34}px monospace`; ctx.textBaseline = 'middle';
+    ctx.fillText(text, 54, height / 2);
+    const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); resources.add(texture); return texture;
+  }
+  function person(parent, x, y, z, rotation = 0) {
+    const group = new THREE.Group(); parent.add(group); group.position.set(x, y, z); group.rotation.y = rotation;
+    mesh(new THREE.SphereGeometry(0.17, 8, 6), peopleMaterial, group, 0, 1.58, 0);
+    mesh(new THREE.CylinderGeometry(0.20, 0.26, 0.66, 7), peopleMaterial, group, 0, 1.06, 0);
+    for (const side of [-1, 1]) {
+      box(group, metal, side * 0.115, 0.4, 0, 0.14, 0.73, 0.17);
+      const arm = box(group, peopleMaterial, side * 0.28, 1.01, 0.025, 0.115, 0.60, 0.13);
+      arm.rotation.z = side * 0.13;
+    }
+  }
+
+  // A dim, generated environment gives metal an edge response without external assets.
+  const pmrem = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment();
+  const environment = pmrem.fromScene(room, 0.04);
+  scene.environment = environment.texture; scene.environmentIntensity = 0.34;
+  resources.add(environment); room.dispose(); pmrem.dispose();
+  const skyFill = new THREE.HemisphereLight('#94b7d1', '#15252d', 1.2); scene.add(skyFill);
+  const key = new THREE.DirectionalLight('#c5dbed', 2.9); key.position.set(20, 65, 55); scene.add(key);
+  const warmFill = new THREE.DirectionalLight('#edbf8f', 1.8); warmFill.position.set(-45, 28, 30); scene.add(warmFill);
+  // The point light and emissive star share an owner and world scale; bloom is not illumination.
+  const coreLight = new THREE.PointLight('#72d5dc', 1100, 100, 2); coreLight.position.set(0, 23, 0); scene.add(coreLight);
+  const portalLights = [];
+
+  // Monumental plinth, inlaid approach, and actual miniature people provide scale.
+  mesh(new THREE.CylinderGeometry(50.8, 51.6, 1.0, 160), metal, scene, 0, -1.4, 0);
+  const floor = mesh(new THREE.CylinderGeometry(49.8, 50.7, 1.0, 160), deck, scene, 0, -0.4, 0); occluders.push(floor);
+  ring(50.9, -1.15, brightLine); ring(48.8, 0.13); ring(32, 0.13); ring(19.8, 0.13);
+  for (let i = 0; i < 96; i++) {
+    const a = i / 96 * TAU, r1 = i % 4 === 0 ? 48 : 49;
+    line([new THREE.Vector3(Math.sin(a) * r1, 0.14, -Math.cos(a) * r1), new THREE.Vector3(Math.sin(a) * 49.5, 0.14, -Math.cos(a) * 49.5)]);
+  }
+  for (const x of [-3.5, 3.5]) {
+    box(scene, brass, x, 0.16, 32, 0.08, 0.025, 31);
+    box(scene, lowGlow, x + Math.sign(x) * 0.12, 0.17, 32, 0.025, 0.02, 31);
+  }
+  for (let z = 25; z <= 44; z += 3) box(scene, metal, 0, 0.16, z, 6.7, 0.03, 0.06);
+  const floorSign = mesh(new THREE.PlaneGeometry(5.2, 0.8), new THREE.MeshBasicMaterial({ map: signTexture('A S T R A L  /  0 7') }), scene, 0, 0.19, 41);
+  floorSign.rotation.x = -Math.PI / 2;
+  person(scene, -1.7, 0.13, 33, -0.4); person(scene, -0.7, 0.13, 32.7, 0.3);
+  person(scene, 6.3, 0.13, 23.1, 1.1); person(scene, 28, 0.13, 13, -1.0);
+
+  const palette = ['#4c777d', '#738b84', '#a79576', '#476876', '#8e705b', '#5d647e', '#2e5660', '#bcaa8b', '#426861'];
+  const sections = ['01   ORIGINS / HUMAN MEMORY', '02   ASTRONOMY / STAR MAPS', '03   BOTANICA / LIFE FORMS', '04   CHRONICLES / CIVILIZATIONS', '05   COSMOLOGY / POSSIBILITIES', '06   POETRY / DISTANT VOICES', '07   THE UNWRITTEN / TOMORROW'];
+  for (let level = 0; level < LEVELS; level++) {
+    const group = new THREE.Group(); group.position.y = level * STORY + 0.18; scene.add(group);
+    const shelfRows = [], wallRows = [], bookRows = [], pageRows = [], labelRows = [], accentRows = [], brassRows = [], signRows = [];
+    const slab = mesh(annulus(36.8, 47.0, 0.38, START - 0.04, END + 0.04), deck, group); occluders.push(slab);
+    ring(36.84, 0.12, brightLine, group, START - 0.04, END + 0.04);
+    ring(46.8, 0.4, ink, group, START - 0.04, END + 0.04);
+    for (let bay = 0; bay < BAYS; bay++) {
+      const a = START + (END - START) * (bay + 0.5) / BAYS, sin = Math.sin(a), cos = Math.cos(a);
+      function put(rows, x, y, z, w, h, d, color) {
+        rows.push([RADIUS * sin + x * cos - z * sin, y, -RADIUS * cos + x * sin + z * cos, w, h, d, -a, color]);
+      }
+      put(wallRows, 0, 3.23, -0.39, 6.22, 6.05, 0.31);
+      put(shelfRows, -3.04, 3.13, 0.48, 0.17, 6.3, 2.2);
+      put(shelfRows, 3.04, 3.13, 0.48, 0.17, 6.3, 2.2);
+      put(shelfRows, 0, 6.17, 0.47, 6.30, 0.32, 2.25);
+      put(brassRows, -3.03, 3.12, 1.61, 0.055, 6.25, 0.025);
+      put(brassRows, 3.03, 3.12, 1.61, 0.055, 6.25, 0.025);
+      for (let row = 0; row < 4; row++) {
+        const base = 0.48 + row * 1.36;
+        put(shelfRows, 0, base, 0.59, 5.96, 0.12, 2.0);
+        put(brassRows, 0, base + 0.01, 1.605, 5.93, 0.026, 0.03);
+        let x = -2.87;
+        while (x < 2.65) {
+          const w = between(0.145, 0.245), h = between(0.67, 1.08), gap = random() < 0.03 ? 0.13 : 0.029;
+          if (x + w > 2.88) break;
+          const color = palette[(bay + row * 2 + Math.floor(random() * 5)) % palette.length];
+          put(bookRows, x + w / 2, base + 0.06 + h / 2, 0.71, w, h, 0.74, color);
+          put(pageRows, x + w / 2, base + h + 0.037, 0.665, w * 0.79, 0.013, 0.53);
+          put(labelRows, x + w / 2, base + h * 0.33, 1.086, w * 0.56, 0.027, 0.009);
+          bookCount++; x += w + gap;
+        }
+      }
+      // The walkway is wide enough to read as usable, with a continuous handrail.
+      for (const x of [-2.85, 0, 2.85]) put(shelfRows, x, 1.06, 5.88, 0.07, 1.35, 0.07);
+      put(shelfRows, 0, 1.72, 5.88, 6.42, 0.085, 0.11);
+      put(accentRows, 0, 1.78, 5.88, 6.43, 0.025, 0.035);
+      if (bay % 3 === 1) put(signRows, 0, 5.86, 1.65, 5.3, 0.48, 1);
+      if (bay % 4 === 1) {
+        put(accentRows, 0, 5.46, 1.35, 4.3, 0.028, 0.05);
+        put(shelfRows, 0, 5.48, 1.39, 4.4, 0.085, 0.22);
+      }
+      if (level === 1 && bay === 6 || level === 3 && bay === 22) {
+        person(group, (RADIUS - 4.5) * sin, 0.39, -(RADIUS - 4.5) * cos, -a);
+      }
+    }
+    batch(group, metal, shelfRows); occluders.push(batch(group, backing, wallRows));
+    batch(group, volumes, bookRows); batch(group, paper, pageRows); batch(group, brass, labelRows);
+    batch(group, brass, brassRows); batch(group, lowGlow, accentRows);
+    const signMaterial = new THREE.MeshBasicMaterial({ map: signTexture(sections[level]) });
+    batch(group, signMaterial, signRows, new THREE.PlaneGeometry(1, 1));
+  }
+
+  // Continuous buttresses, recessed ribs and apertures give the stacked bays a structural order.
+  const columns = [], columnTrims = [], footings = [];
+  for (let i = 0; i <= BAYS; i += 3) {
+    const a = START + (END - START) * i / BAYS;
+    columns.push([Math.sin(a) * 46.5, 24.0, -Math.cos(a) * 46.5, 1.45, 49.0, 2.35, -a]);
+    columnTrims.push([Math.sin(a) * 45.25, 24, -Math.cos(a) * 45.25, 0.13, 46.3, 0.055, -a]);
+    footings.push([Math.sin(a) * 46.4, 1.1, -Math.cos(a) * 46.4, 2.45, 2.2, 3.1, -a]);
+  }
+  batch(scene, metal, columns); batch(scene, brass, footings); batch(scene, lowGlow, columnTrims);
+  mesh(annulus(43.6, 47.4, 0.9, START - 0.06, END + 0.06), metal, scene, 0, 47.7, 0);
+  ring(43.7, 48.1, brightLine, scene, START - 0.06, END + 0.06);
+  for (const a of [START, END]) {
+    const p = new THREE.Group(); p.position.set(Math.sin(a) * 40.8, 0.4, -Math.cos(a) * 40.8); p.rotation.y = -a; scene.add(p);
+    box(p, metal, 0, 23.8, 0, 1.5, 47.6, 2.1);
+    box(p, brass, 0, 23.8, 1.1, 1.07, 46.3, 0.12);
+    box(p, cyan, 0, 23.8, 1.2, 0.12, 45.4, 0.05);
+    const light = new THREE.PointLight('#72d5dc', 240, 67, 2); light.position.set(0, 22, 3); p.add(light); portalLights.push(light);
+  }
+
+  // A vaulted oculus frames space rather than sealing the room with an opaque lid.
+  for (let i = 0; i < 11; i++) {
+    const a = START + (END - START) * i / 10;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(Math.sin(a) * 45.7, 48.1, -Math.cos(a) * 45.7),
+      new THREE.Vector3(Math.sin(a) * 36.0, 56.2, -Math.cos(a) * 36.0),
+      new THREE.Vector3(Math.sin(a) * 16.3, 60.3, -Math.cos(a) * 16.3),
+    ]);
+    mesh(new THREE.TubeGeometry(curve, 36, 0.3, 6, false), metal);
+    const highlight = curve.getPoints(72).map(p => p.clone().add(new THREE.Vector3(0, 0.23, 0)));
+    line(highlight, i % 2 === 0 ? brightLine : ink);
+  }
+  mesh(annulus(15.9, 16.7, 0.35), brass, scene, 0, 60.1, 0);
+  ring(16.1, 60.48, brightLine); ring(28, 57.6, ink, scene, START, END);
+
+  // The suspended observation ring has three explicitly connected approach bridges.
+  const gallery = mesh(annulus(11.8, 16.2, 0.38), metal, scene, 0, STORY * 3 + 0.18, 0); occluders.push(gallery);
+  ring(11.84, STORY * 3 + 0.62, brightLine); ring(16.14, STORY * 3 + 0.64, ink);
+  for (const a of [-1.55, -0.12, 1.52]) {
+    const bridge = new THREE.Group(); bridge.rotation.y = -a;
+    bridge.position.set(Math.sin(a) * 28.2, STORY * 3 + 0.18, -Math.cos(a) * 28.2); scene.add(bridge);
+    const bridgeFloor = box(bridge, deck, 0, 0.17, 0, 3.3, 0.34, 26.2); occluders.push(bridgeFloor);
+    for (const x of [-1.62, 1.62]) {
+      box(bridge, brass, x, 0.19, 0, 0.08, 0.34, 26.3);
+      box(bridge, lowGlow, x, 1.68, 0, 0.055, 0.055, 26.3);
+      for (let z = -12.5; z < 13; z += 2.5) box(bridge, edge, x, 1.0, z, 0.045, 1.35, 0.055);
+    }
+    for (let z = -12.2; z < 13; z += 1.7) box(bridge, edge, 0, 0.355, z, 3.0, 0.018, 0.035);
+  }
+  for (let i = 0; i < 64; i++) {
+    const a = i / 64 * TAU;
+    for (const r of [11.9, 16.0]) box(scene, edge, Math.sin(a) * r, STORY * 3 + 1.24, -Math.cos(a) * r, 0.045, 1.22, 0.045);
+  }
+  ring(11.9, STORY * 3 + 1.86, ink); ring(16.0, STORY * 3 + 1.86, ink);
+  person(scene, -14.8, STORY * 3 + 0.57, 2.5, 1.2);
+
+  // Reading plaza: terminals, chairs and page blocks stay legible from the close view.
+  mesh(new THREE.CylinderGeometry(11.6, 12.1, 0.55, 96), metal, scene, 0, 0.44, 0);
+  ring(11.3, 0.75, brightLine); ring(6.8, 0.75); ring(5.3, 0.76);
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * TAU, group = new THREE.Group(); scene.add(group);
+    group.position.set(Math.sin(a) * 9.1, 0.75, -Math.cos(a) * 9.1); group.rotation.y = -a;
+    box(group, metal, 0, 0.67, 0, 2.05, 0.12, 1.15);
+    for (const x of [-0.77, 0.77]) box(group, brass, x, 0.31, 0, 0.075, 0.62, 0.83);
+    const screen = box(group, lowGlow, 0.24, 0.96, -0.17, 0.82, 0.52, 0.025); screen.rotation.x = -0.28;
+    box(group, paper, -0.47, 0.76, 0.18, 0.48, 0.055, 0.41);
+    box(group, metal, 0, 0.43, 1.09, 0.54, 0.09, 0.48);
+    box(group, metal, 0, 0.77, 1.28, 0.54, 0.61, 0.07);
+    box(group, brass, 0, 0.19, 1.09, 0.08, 0.4, 0.08);
+  }
+  person(scene, 7.9, 0.77, 2.3, -1.7);
+  mesh(new THREE.CylinderGeometry(3.8, 4.8, 0.65, 64), brass, scene, 0, 1.04, 0);
+  mesh(new THREE.CylinderGeometry(2.9, 3.7, 1.25, 64), metal, scene, 0, 1.8, 0);
+  ring(3.2, 2.5, brightLine);
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * TAU;
+    const fin = box(scene, metal, Math.sin(a) * 2.7, 3.7, -Math.cos(a) * 2.7, 0.2, 3.5, 0.65); fin.rotation.y = -a;
+    box(scene, cyan, Math.sin(a) * 2.7, 5.5, -Math.cos(a) * 2.7, 0.14, 0.05, 0.38).rotation.y = -a;
+  }
+
+  // Holographic star. A rim/scan shader, not a claim of a physical energy simulation.
+  const core = new THREE.Group(); core.position.y = 25; scene.add(core);
+  mesh(new THREE.SphereGeometry(5.28, 48, 32), new THREE.MeshStandardMaterial({ color: '#092832', emissive: '#064456', emissiveIntensity: 0.6, metalness: 0.24, roughness: 0.4 }), core);
+  const hologram = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 }, color: { value: new THREE.Color('#72e8e3') } },
+    vertexShader: `varying vec3 vNormal; varying vec3 vView; varying vec3 vPosition;
+      void main(){vec4 view=modelViewMatrix*vec4(position,1.0);vView=-view.xyz;vNormal=normalize(normalMatrix*normal);vPosition=position;gl_Position=projectionMatrix*view;}`,
+    fragmentShader: `uniform float time;uniform vec3 color;varying vec3 vNormal;varying vec3 vView;varying vec3 vPosition;
+      void main(){float rim=pow(1.0-abs(dot(normalize(vNormal),normalize(vView))),2.3);
+      float scan=pow(0.5+0.5*sin(vPosition.y*11.0-time*1.4),18.0);
+      float band=0.5+0.5*sin(vPosition.y*0.8+time*0.2);
+      gl_FragColor=vec4(color*(0.55+rim*2.5+scan*0.65),0.065+rim*0.55+scan*0.085+band*0.015);}`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  mesh(new THREE.SphereGeometry(5.6, 64, 40), hologram, core);
+  const geodesic = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(5.42, 2)), new THREE.LineBasicMaterial({ color: '#5cc8cf', transparent: true, opacity: 0.23 })); core.add(geodesic);
+  for (let i = -3; i <= 3; i++) ring(Math.sqrt(5.6 ** 2 - (i * 1.3) ** 2), i * 1.3, brightLine, core);
+  for (let i = 0; i < 3; i++) {
+    const orbit = new THREE.Group(); core.add(orbit);
+    orbit.rotation.set(0.35 + i * 0.8, i * 0.5, i * 0.65);
+    const radius = 7.1 + i * 1.02;
+    const torus = mesh(new THREE.TorusGeometry(radius, 0.065, 6, 128, TAU * 0.86), i === 1 ? cyan : brass, orbit); torus.rotation.x = Math.PI / 2;
+    ring(radius + 0.22, 0, ink, orbit);
+    const satellite = mesh(new THREE.OctahedronGeometry(0.22), cyan, orbit, radius, 0, 0);
+    satellite.rotation.z = Math.PI / 4; rings.push(orbit);
+  }
+  const corePositions = [];
+  for (let i = 0; i < 320; i++) {
+    const a = between(0, TAU), cos = between(-1, 1), r = between(5.35, 5.5), sin = Math.sqrt(1 - cos * cos);
+    corePositions.push(r * sin * Math.cos(a), r * cos, r * sin * Math.sin(a));
+  }
+  const coreGeometry = new THREE.BufferGeometry(); coreGeometry.setAttribute('position', new THREE.Float32BufferAttribute(corePositions, 3));
+  const corePoints = new THREE.Points(coreGeometry, new THREE.PointsMaterial({ color: '#b9fff2', size: 0.075, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })); core.add(corePoints);
+  const beamMaterial = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 } },
+    vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader: `uniform float time;varying vec2 vUv;void main(){float rib=pow(0.5+0.5*sin(vUv.x*50.26),10.0);float flow=pow(0.5+0.5*sin(vUv.y*35.0-time*2.0),10.0);gl_FragColor=vec4(0.24,0.82,0.88,(0.018+rib*0.05+flow*0.055)*(1.0-vUv.y*0.4));}`,
+    transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false,
+  });
+  mesh(new THREE.CylinderGeometry(1.5, 2.25, 18.5, 48, 1, true), beamMaterial, scene, 0, 12.0, 0);
+  ring(2.2, 4.0, brightLine);
+
+  // Six physical books. Their list buttons and mesh selections refer to the same stable IDs.
+  const artifactAngles = [2.80, -2.82, 2.03, -2.03, 1.28, -1.28];
+  CATALOG.forEach((record, i) => {
+    const a = artifactAngles[i], radius = i < 2 ? 17.2 : 20.6;
+    const x = Math.sin(a) * radius, z = -Math.cos(a) * radius;
+    const pedestal = new THREE.Group(); pedestal.position.set(x, 0.2, z); scene.add(pedestal);
+    mesh(new THREE.CylinderGeometry(1.28, 1.6, 0.33, 40), metal, pedestal, 0, 0.17, 0);
+    mesh(new THREE.CylinderGeometry(0.7, 1.13, 1.65, 8), metal, pedestal, 0, 1.13, 0);
+    mesh(new THREE.CylinderGeometry(1.16, 0.8, 0.17, 40), brass, pedestal, 0, 2.02, 0);
+    const trimMaterial = new THREE.MeshStandardMaterial({ color: record.color, emissive: record.color, emissiveIntensity: 2.0, roughness: 0.3 });
+    const pad = mesh(new THREE.TorusGeometry(1.03, 0.026, 6, 48), trimMaterial, pedestal, 0, 2.15, 0); pad.rotation.x = Math.PI / 2;
+    const root = new THREE.Group(); root.position.set(x, 4.1, z); root.rotation.y = 0.16 + i * 0.36; scene.add(root);
+    const coverMaterial = standard(record.color, 0.34, 0.5);
+    box(root, paper, 0, 0, 0, 1.8, 2.66, 0.42);
+    for (const side of [-1, 1]) box(root, coverMaterial, 0, 0, side * 0.265, 2.04, 2.92, 0.055);
+    box(root, coverMaterial, -0.97, 0, 0, 0.14, 2.92, 0.53);
+    for (const yy of [-1.33, 1.33]) box(root, brass, 0, yy, 0.31, 1.82, 0.038, 0.016);
+    for (const xx of [-0.9, 0.9]) box(root, brass, xx, 0, 0.31, 0.038, 2.66, 0.016);
+    for (let page = 0; page < 7; page++) box(root, edge, 0.902, 0, -0.17 + page * 0.055, 0.006, 2.49, 0.006);
+    const canvas = document.createElement('canvas'); canvas.width = 384; canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#102731'; ctx.fillRect(0, 0, 384, 512);
+    ctx.strokeStyle = record.color; ctx.lineWidth = 1.2;
+    ctx.strokeRect(17, 18, 350, 476);
+    ctx.beginPath(); ctx.arc(192, 230, 106, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(192, 230, 73, 111, 0.6, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(192, 230, 103, 43, -0.45, 0, TAU); ctx.stroke();
+    for (let star = 0; star < 27; star++) {
+      const sx = between(50, 334), sy = between(95, 346); ctx.fillStyle = record.color;
+      ctx.beginPath(); ctx.arc(sx, sy, between(0.6, 2.1), 0, TAU); ctx.fill();
+    }
+    ctx.textAlign = 'center'; ctx.fillStyle = '#dae9da'; ctx.font = '20px monospace'; ctx.fillText('A S T R A L', 192, 64);
+    ctx.font = '42px Georgia'; ctx.fillText(String(i + 1).padStart(2, '0'), 192, 242);
+    ctx.font = '15px monospace'; ctx.fillText(record.id + '  /  ARCHIVE', 192, 405);
+    ctx.font = '12px monospace'; ctx.fillText('CIVILIZATION REMEMBERS', 192, 440);
+    const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; resources.add(texture);
+    mesh(new THREE.PlaneGeometry(1.73, 2.51), new THREE.MeshStandardMaterial({ map: texture, roughness: 0.5, metalness: 0.12, emissive: record.color, emissiveIntensity: 0.08 }), root, 0, 0, 0.302);
+    const halo = mesh(new THREE.TorusGeometry(1.8, 0.02, 6, 64), trimMaterial, pedestal, 0, 2.22, 0); halo.rotation.x = Math.PI / 2; halo.visible = false;
+    const proxy = mesh(new THREE.BoxGeometry(2.22, 3.08, 0.73), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), root);
+    proxy.userData.artifactIndex = i; pickables.push(proxy);
+    artifacts.push({ root, halo, trimMaterial, phase: i * 1.2, baseRotation: root.rotation.y });
+  });
+
+  // Far field: faint stars and a single crescent world, with no remote textures.
+  const stars = [], dust = [];
+  for (let i = 0; i < 2400; i++) {
+    const a = between(0, TAU), c = between(-0.35, 1), r = between(190, 650), s = Math.sqrt(1 - c * c);
+    stars.push(r * s * Math.sin(a), r * c, r * s * Math.cos(a));
+  }
+  const starGeometry = new THREE.BufferGeometry(); starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(stars, 3));
+  scene.add(new THREE.Points(starGeometry, new THREE.PointsMaterial({ size: 0.30, color: '#b1cddd', transparent: true, opacity: 0.73, depthWrite: false, fog: false })));
+  for (let i = 0; i < 650; i++) {
+    const a = between(0, TAU), r = between(4, 35);
+    dust.push(r * Math.sin(a), between(1, 55), r * Math.cos(a));
+  }
+  const dustGeometry = new THREE.BufferGeometry(); dustGeometry.setAttribute('position', new THREE.Float32BufferAttribute(dust, 3));
+  const dustCloud = new THREE.Points(dustGeometry, new THREE.PointsMaterial({ size: 0.07, color: '#afded6', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false })); scene.add(dustCloud);
+  const planetMaterial = new THREE.ShaderMaterial({
+    vertexShader: `varying vec3 vNormal;varying vec3 vLocal;void main(){vNormal=normal;vLocal=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+    fragmentShader: `varying vec3 vNormal;varying vec3 vLocal;void main(){float sun=max(0.0,dot(normalize(vNormal),normalize(vec3(-1.0,0.6,0.4))));float band=0.96+0.04*sin(vLocal.y*0.65);vec3 c=mix(vec3(0.014,0.03,0.05),vec3(0.18,0.3,0.37),pow(sun,1.9))*band;gl_FragColor=vec4(c,1.0);}`,
+  });
+  mesh(new THREE.SphereGeometry(33, 48, 32), planetMaterial, scene, 150, 100, -250);
+
+  function setWarm(warm) {
+    key.color.set(warm ? '#ffe3b6' : '#c5dbed'); key.intensity = warm ? 3.7 : 2.9;
+    skyFill.color.set(warm ? '#d3c8b8' : '#94b7d1'); skyFill.intensity = warm ? 1.45 : 1.2;
+    warmFill.intensity = warm ? 2.7 : 1.8;
+    coreLight.intensity = warm ? 700 : 1100;
+    cyan.color.set(warm ? '#f4d4a0' : '#a0e5da'); cyan.emissive.set(warm ? '#eaba79' : '#66d6d1');
+    portalLights.forEach(light => { light.color.set(warm ? '#f2c58a' : '#72d5dc'); light.intensity = warm ? 320 : 240; });
+  }
+  function select(index) {
+    selected = index;
+    artifacts.forEach((artifact, i) => { artifact.halo.visible = i === index; artifact.trimMaterial.emissiveIntensity = i === index ? 3.5 : 2.0; });
+  }
+  function update(dt) {
+    if (dt <= 0) return false;
+    time += dt;
+    hologram.uniforms.time.value = time; beamMaterial.uniforms.time.value = time;
+    geodesic.rotation.y = time * 0.035; corePoints.rotation.y = -time * 0.08;
+    rings.forEach((orbit, i) => { orbit.rotation.y = i * 0.5 + time * (0.04 + i * 0.025); });
+    dustCloud.rotation.y = time * 0.007;
+    artifacts.forEach((artifact, i) => {
+      artifact.root.position.y = 4.1 + Math.sin(time * 0.7 + artifact.phase) * 0.17;
+      // Selected objects hold their cover toward the viewer instead of spinning out of view.
+      if (i !== selected) artifact.root.rotation.y = artifact.baseRotation + Math.sin(time * 0.19 + artifact.phase) * 0.23;
+    });
+    return true;
+  }
+  function dispose() {
+    scene.traverse(object => {
+      if (object.geometry) resources.add(object.geometry);
+      for (const material of Array.isArray(object.material) ? object.material : object.material ? [object.material] : []) resources.add(material);
+    });
+    for (const resource of resources) resource.dispose?.();
+  }
+  return { scene, update, dispose, setWarm, select, artifacts, pickables, occluders, stats: { books: bookCount, levels: LEVELS, artifacts: CATALOG.length } };
+}

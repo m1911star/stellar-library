@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#060e17" />
+    <meta name="description" content="在群星之间探索一座巨型图书馆。实时 3D、七层环形书廊、全息星核与六件文明典藏。" />
+    <title>星穹档案馆 · The Astral Archive</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%2308121d'/%3E%3Cpath d='M8 12l12 5 12-5v18l-12 5-12-5zM20 17v18M8 12l12-5 12 5' fill='none' stroke='%237bded8' stroke-width='2'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <svg class="icon-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-archive" viewBox="0 0 24 24"><path d="m3 7 9 4 9-4-9-4-9 4Zm0 0v11l9 4 9-4V7M12 11v11M7.5 5l9 4"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+      <symbol id="i-orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-35 12 12)"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 5C8 2 4 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-2-1-6-2-10 1Zm0 0v15"/></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5L2 8Zm0 5 10 5 10-5M2 18l10 5 10-5"/></symbol>
+      <symbol id="i-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 8"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+      <symbol id="i-mouse" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v7"/></symbol>
+    </svg>
+    <main id="app">
+      <div class="viewport" aria-busy="true">
+        <canvas id="world" tabindex="0" aria-label="交互式星穹图书馆。拖拽旋转，滚轮缩放。也可使用下方视角按钮和左侧典藏索引。"></canvas>
+        <div class="reticle" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <span id="hover-hint" hidden>查看典藏</span>
+      </div>
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="星穹档案馆，返回全景">
+          <span class="brand-mark"><svg><use href="#i-archive"/></svg></span>
+          <span><strong>星穹档案馆</strong><small>THE ASTRAL ARCHIVE</small></span>
+        </a>
+        <div class="top-note"><span class="tiny-line"></span> A SANCTUARY FOR EVERY STORY</div>
+        <div class="top-actions">
+          <span class="online"><i></i>档案馆已连接</span>
+          <button id="fullscreen" class="icon-button" type="button" aria-label="进入全屏" title="全屏"><svg><use href="#i-expand"/></svg></button>
+        </div>
+      </header>
+      <div class="sidebar">
+      <section class="intro" aria-labelledby="title">
+        <p class="eyebrow"><span>EST. 2186</span><b> / </b> DEEP SPACE</p>
+        <h1 id="title">群星会熄灭，<br/>故事<span>不会。</span></h1>
+        <p class="intro-copy">在宇宙的寂静边缘，<br/>走进一座收藏文明回声的图书馆。</p>
+        <button id="enter" class="primary" type="button"><span>走进星核中庭</span><svg><use href="#i-arrow"/></svg></button>
+        <div class="metrics" aria-label="场景模型统计">
+          <div><strong>07</strong><span>层环形书廊</span></div>
+          <div><strong id="book-count">—</strong><span>册三维藏书</span></div>
+          <div><strong>06</strong><span>件文明典藏</span></div>
+        </div>
+      </section>
+      <section class="collection" aria-labelledby="collection-title">
+        <div class="section-heading"><h2 id="collection-title">文明典藏</h2><span>CURATED / 06</span></div>
+        <p class="collection-tip">选择书目，或轻触场景中的悬浮书籍</p>
+        <div id="book-list" class="book-list"></div>
+      </section>
+      </div>
+      <aside class="scene-tools" aria-label="场景设置">
+        <span class="tools-label">ATMOSPHERE</span>
+        <button id="lighting" class="tool-button" type="button" aria-pressed="false" title="切换星夜与暖光照明"><svg><use href="#i-light"/></svg><span>星夜</span></button>
+        <button id="control" class="tool-button" type="button" aria-pressed="false" title="暂停或恢复场景动画"><span id="motion-icon" class="pause-icon" aria-hidden="true">Ⅱ</span><span id="motion-label">暂停</span></button>
+        <button id="reset" class="tool-button" type="button" title="返回全馆总览"><svg><use href="#i-reset"/></svg><span>归位</span></button>
+      </aside>
+      <div class="view-caption" aria-live="polite"><span id="view-number">01</span><div><strong id="view-name">全馆总览</strong><small id="view-description">七层回廊，一座文明的记忆宫殿。</small></div></div>
+      <footer class="bottom-bar">
+        <div class="interaction-hint"><svg><use href="#i-mouse"/></svg><span>拖拽环绕 <b>·</b> 滚轮缩放</span></div>
+        <nav id="views" class="view-nav" aria-label="探索视角">
+          <button id="view-overview" type="button" data-view="overview" aria-pressed="true"><svg><use href="#i-grid"/></svg><span>全馆总览</span></button>
+          <button id="view-atrium" type="button" data-view="atrium" aria-pressed="false"><svg><use href="#i-orbit"/></svg><span>星核中庭</span></button>
+          <button id="view-gallery" type="button" data-view="gallery" aria-pressed="false"><svg><use href="#i-book"/></svg><span>空中书廊</span></button>
+          <button id="view-zenith" type="button" data-view="zenith" aria-pressed="false"><svg><use href="#i-layers"/></svg><span>穹顶俯瞰</span></button>
+        </nav>
+        <span class="render-note"><i></i> LIVE 3D <b>/</b> FICTIONAL WORLD</span>
+      </footer>
+      <dialog id="book-detail" aria-labelledby="detail-title">
+        <button id="close-detail" type="button" class="icon-button close-detail" aria-label="关闭典藏详情"><svg><use href="#i-close"/></svg></button>
+        <p id="detail-id" class="eyebrow"></p>
+        <div class="artifact-glyph" aria-hidden="true"><svg><use href="#i-book"/></svg><span></span></div>
+        <p id="detail-category" class="detail-category"></p>
+        <h2 id="detail-title"></h2>
+        <p id="detail-english" class="detail-english"></p>
+        <div class="detail-rule"></div>
+        <p id="detail-description"></p>
+        <dl class="detail-meta"><div><dt>归档纪年</dt><dd id="detail-year"></dd></div><div><dt>馆藏状态</dt><dd><i></i> 永久保存</dd></div></dl>
+        <p class="fiction-note">这件藏品与背景故事均为虚构创作。</p>
+        <button id="next-book" class="next-book" type="button">下一件典藏 <svg><use href="#i-arrow"/></svg></button>
+      </dialog>
+      <div id="loading" role="status"><span class="loading-orbit"></span><strong>正在唤醒档案馆</strong><small>ASSEMBLING A UNIVERSE OF STORIES</small></div>
+      <div id="error" role="alert" hidden></div>
+      <p id="announcement" class="sr-only" role="status" aria-live="polite"></p>
+      <noscript><p class="no-script">请启用 JavaScript，以探索这个可交互的 3D 图书馆。</p></noscript>
+    </main>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>
