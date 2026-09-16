@@ -213,7 +213,7 @@ function start() {
   });
   canvas.addEventListener('pointerleave', () => { $('#hover-hint').hidden = true; });
   document.addEventListener('keydown', event => {
-    if (reader?.active) { if (event.key === 'Escape') reader.close(); return; }
+    if (reader?.active) { reader.keydown(event); return; }
     if (event.key === 'Escape' && detail.open) { detail.close(); return; }
     if (event.target !== canvas && event.target !== document.body) return;
     if ('1234'.includes(event.key) && event.key.length === 1) { event.preventDefault(); view(Object.keys(VIEWS)[Number(event.key) - 1], true); }

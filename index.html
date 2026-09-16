@@ -87,7 +87,7 @@
         <dl class="detail-meta"><div><dt>归档纪年</dt><dd id="detail-year"></dd></div><div><dt>馆藏状态</dt><dd><i></i> 永久保存</dd></div></dl>
         <p class="fiction-note">这件藏品与背景故事均为虚构创作。</p>
         <p id="document-note" class="document-note">暂无可阅读内容</p>
-        <button id="read-book" class="primary" type="button" hidden>预览真实 PDF</button>
+        <button id="read-book" class="primary" type="button" hidden>开始阅读 PDF</button>
         <button id="next-book" class="next-book" type="button">下一件典藏 <svg><use href="#i-arrow"/></svg></button>
       </dialog>
       <section id="reader" aria-labelledby="reader-title" aria-busy="false" data-state="closed" hidden>
@@ -96,8 +96,16 @@
           <button id="reader-close" type="button">关闭阅读 <span aria-hidden="true">×</span></button>
         </header>
         <footer class="reader-footer">
-          <div class="reader-controls"><span id="reader-page"></span><button id="reader-zoom" type="button">放大 150%</button><button id="reader-retry" type="button" hidden>重试</button><a id="reader-original" target="_blank" rel="noopener">打开原始 PDF ↗</a><a id="reader-source" target="_blank" rel="noopener">来源与署名 ↗</a></div>
-          <p id="reader-status" role="status" aria-live="polite"></p><small id="reader-resource"></small>
+          <div class="reader-controls">
+            <button id="reader-prev" type="button" aria-label="上一页">←</button><span id="reader-page"></span><button id="reader-next" type="button" aria-label="下一页">→</button>
+            <form id="reader-jump-form" novalidate><label for="reader-jump">跳到</label><input id="reader-jump" type="number" min="1" step="1" inputmode="numeric" aria-label="PDF 页码" /><button id="reader-submit" type="submit">前往</button></form>
+            <label>版面 <select id="reader-layout"><option value="auto">自动</option><option value="single">单页</option><option value="spread">双页</option></select></label>
+            <label>缩放 <select id="reader-zoom"><option value="1">适合页面</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
+            <button id="reader-retry" type="button" hidden>重试</button>
+          </div>
+          <div id="reader-pan" hidden><label>水平位置 <input id="reader-pan-x" type="range" min="-100" max="100" value="0" /></label><label>垂直位置 <input id="reader-pan-y" type="range" min="-100" max="100" value="100" /></label></div>
+          <p id="reader-status" role="status" aria-live="polite"></p>
+          <div class="reader-links"><a id="reader-original" target="_blank" rel="noopener">打开原始 PDF ↗</a><a id="reader-source" target="_blank" rel="noopener">作品来源 ↗</a><a id="reader-rights" target="_blank" rel="noopener">许可与署名 ↗</a><small id="reader-resource"></small></div>
         </footer>
       </section>
       <div id="loading" role="status"><span class="loading-orbit"></span><strong>正在唤醒档案馆</strong><small>ASSEMBLING A UNIVERSE OF STORIES</small></div>
