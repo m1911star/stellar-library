@@ -35,6 +35,7 @@ function start() {
     toneMapping: { mode: 'ACESFilmic', exposure: 1.05 },
   });
   let loop = null, paused = reducedMotion.matches, warm = false, selected = -1;
+  let reader = null, readerRequest = 0;
   const invalidate = () => loop?.invalidate();
   const rig = createCameraRig({ camera, canvas, views: VIEWS, invalidate,
     limits: { minPolarDeg: 8, maxPolarDeg: 112, minDist: 4, maxDist: 290 } });
@@ -51,6 +52,7 @@ function start() {
   }
   function view(name, smooth = false) {
     if (!VIEWS[name]) return false;
+    ++readerRequest; reader?.close();
     if (detail.open) detail.close();
     document.documentElement.dataset.view = name;
     for (const button of document.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', String(button.dataset.view === name));
@@ -67,12 +69,13 @@ function start() {
     if (!width || !height) return;
     renderer.setSize(width, height, false); post.setSize(width, height);
     camera.aspect = width / height;
-    if (detail.open && innerWidth < 540) camera.setViewOffset(width, height, 0, height * 0.22, width, height);
+    if (!reader?.active && detail.open && innerWidth < 540) camera.setViewOffset(width, height, 0, height * 0.22, width, height);
     else camera.clearViewOffset();
-    camera.updateProjectionMatrix(); invalidate();
+    camera.updateProjectionMatrix(); reader?.resize(); invalidate();
   }
   function showBook(index) {
     if (!Number.isInteger(index) || !CATALOG[index]) return;
+    ++readerRequest; reader?.close();
     selected = index; world.select(index);
     const record = CATALOG[index];
     for (const button of document.querySelectorAll('[data-book]')) button.setAttribute('aria-pressed', String(Number(button.dataset.book) === index));
@@ -81,6 +84,8 @@ function start() {
     $('#detail-title').textContent = record.title; $('#detail-english').textContent = record.english;
     $('#detail-category').textContent = record.category; $('#detail-year').textContent = record.year;
     $('#detail-description').textContent = record.description;
+    $('#read-book').hidden = !record.document;
+    $('#document-note').textContent = record.document ? `阅读文档：${record.document.title}（独立的真实文档，非虚构典藏原著）` : '暂无可阅读内容';
     detail.style.setProperty('--artifact-color', record.color);
     document.documentElement.dataset.selection = record.id;
     document.documentElement.dataset.view = 'artifact';
@@ -107,10 +112,28 @@ function start() {
     const use = document.createElementNS('http://www.w3.org/2000/svg', 'use'); use.setAttribute('href', '#i-arrow'); icon.append(use);
     button.append(number, swatch, title, icon); button.addEventListener('click', () => showBook(i)); $('#book-list').append(button);
   }
+  $('#read-book').addEventListener('click', async () => {
+    const source = CATALOG[selected]?.document;
+    if (!source) return;
+    const request = ++readerRequest;
+    $('#read-book').disabled = true;
+    try {
+      const { createReader } = await import('./reader.ts');
+      if (request !== readerRequest || !detail.open) return;
+      reader ??= createReader({ renderer, camera, controls: rig.controls, invalidate, onClose: resize });
+      rig.cancel(); reader.open(source, $('#read-book')); resize();
+    } catch (error) {
+      if (request === readerRequest) {
+        $('#document-note').textContent = '阅读模块加载失败，请重试。';
+        announce('阅读模块加载失败，请重试。');
+      }
+    } finally { $('#read-book').disabled = false; }
+  });
   $('#close-detail').addEventListener('click', () => detail.close());
   $('#next-book').addEventListener('click', () => showBook((selected + 1) % CATALOG.length));
   detail.addEventListener('close', () => {
     if (detail.open) return;
+    ++readerRequest; reader?.close();
     selected = -1; world.select(-1); document.documentElement.dataset.selection = '';
     for (const button of document.querySelectorAll('[data-book]')) button.setAttribute('aria-pressed', 'false');
     if (document.documentElement.dataset.view === 'artifact') {
@@ -163,6 +186,7 @@ function start() {
     return obstruction && obstruction.distance < hit.distance - 0.1 ? null : hit.object.userData.artifactIndex;
   }
   canvas.addEventListener('pointerdown', event => {
+    if (reader?.active) return;
     activePointers.add(event.pointerId); if (activePointers.size > 1) gesture = true;
     down = { id: event.pointerId, x: event.clientX, y: event.clientY, button: event.button };
     $('#hover-hint').hidden = true;
@@ -171,13 +195,14 @@ function start() {
     activePointers.delete(event.pointerId); if (!activePointers.size) gesture = false; down = null;
   });
   canvas.addEventListener('pointerup', event => {
+    if (reader?.active) return;
     if (!gesture && down && down.id === event.pointerId && down.button === 0 && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 6) {
       const index = pick(event); if (index !== null) showBook(index);
     }
     activePointers.delete(event.pointerId); if (!activePointers.size) gesture = false; down = null;
   });
   canvas.addEventListener('pointermove', event => {
-    if (event.buttons || event.pointerType === 'touch' || performance.now() - lastHover < 65) return;
+    if (reader?.active || event.buttons || event.pointerType === 'touch' || performance.now() - lastHover < 65) return;
     lastHover = performance.now(); const index = pick(event), hint = $('#hover-hint');
     canvas.style.cursor = index === null ? 'grab' : 'pointer'; hint.hidden = index === null;
     if (index !== null) {
@@ -188,6 +213,7 @@ function start() {
   });
   canvas.addEventListener('pointerleave', () => { $('#hover-hint').hidden = true; });
   document.addEventListener('keydown', event => {
+    if (reader?.active) { if (event.key === 'Escape') reader.close(); return; }
     if (event.key === 'Escape' && detail.open) { detail.close(); return; }
     if (event.target !== canvas && event.target !== document.body) return;
     if ('1234'.includes(event.key) && event.key.length === 1) { event.preventDefault(); view(Object.keys(VIEWS)[Number(event.key) - 1], true); }
@@ -225,8 +251,10 @@ function start() {
   let ready = false;
   const viewer = installViewer({ camera, controls: rig.controls, views: VIEWS, setView: name => view(name), invalidate });
   loop = createRenderLoop({ draw(dt) {
-    const moved = world.update(paused ? 0 : dt), cameraChanged = rig.update(dt);
-    post.render(dt); viewer.markReady();
+    const moved = reader?.active ? false : world.update(paused ? 0 : dt);
+    const cameraChanged = reader?.active ? false : rig.update(dt);
+    if (reader?.active) renderer.render(reader.scene, camera); else post.render(dt);
+    viewer.markReady();
     if (!ready) { ready = true; $('#loading').hidden = true; viewport.setAttribute('aria-busy', 'false'); }
     return moved || cameraChanged;
   } });
@@ -238,7 +266,7 @@ function start() {
   });
   addEventListener('pagehide', event => {
     if (event.persisted) { loop.setActive(false); return; }
-    observer.disconnect(); loop.dispose(); post.dispose(); rig.dispose(); world.dispose(); renderer.dispose();
+    observer.disconnect(); reader?.dispose(); loop.dispose(); post.dispose(); rig.dispose(); world.dispose(); renderer.dispose();
   }, { once: true });
   addEventListener('pageshow', event => { if (event.persisted) loop.setActive(!document.hidden); });
   updateMotionControl(); document.documentElement.dataset.lighting = 'night';

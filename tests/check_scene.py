@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'captures' / 'checks'
 OUT.mkdir(parents=True, exist_ok=True)
 assert (ROOT / 'dist' / 'index.html').is_file(), 'Run npm run build first.'
-passed, errors, external = [], [], []
+passed, errors, external, requests = [], [], [], []
 
 
 def check(condition, description):
@@ -21,6 +21,7 @@ def check(condition, description):
 
 
 def watch(page):
+    page.on('request', lambda request: requests.append(request.url))
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.on('console', lambda message: errors.append(message.text) if message.type == 'error' else None)
     page.on('request', lambda request: external.append(request.url)
@@ -47,6 +48,7 @@ try:
             page = context.new_page()
             ready(page, url)
             check(page.locator('#error').is_hidden(), 'No startup error')
+            check(not any('/books/' in request or 'pdf.worker' in request for request in requests), 'Library does not preload PDF content or worker')
             count = int(page.locator('#book-count').get_attribute('data-count'))
             check(count > 20000, 'More than 20,000 actual instanced books')
             check(page.locator('[data-book]').count() == 6, 'Six accessible catalogue controls')
@@ -151,6 +153,31 @@ try:
             check(compact_intro['y'] + compact_intro['height'] < compact_collection['y'], 'Compact desktop sidebar has no overlap')
             check(compact_last['y'] + compact_last['height'] <= compact_collection['y'] + compact_collection['height'] + 1, 'All six entries fit the compact desktop sidebar')
             page.screenshot(path=str(OUT / 'compact.png'))
+
+            # Stage 1: real Chinese/illustration PDF -> hidden raster -> shared WebGL canvas.
+            page.set_viewport_size({'width': 1440, 'height': 900})
+            page.locator('[data-book="0"]').click()
+            check(page.locator('#document-note').inner_text() == '暂无可阅读内容' and page.locator('#read-book').is_hidden(), 'Unbound artifact has an honest no-content state')
+            page.locator('[data-book="1"]').click()
+            check('我喜欢看书' in page.locator('#document-note').inner_text(), 'Bound artifact names the actual independent PDF')
+            page.locator('#read-book').click()
+            page.wait_for_selector('#reader[data-state="ready"]', timeout=60000)
+            check(page.locator('#reader-title').inner_text() == '我喜欢看书', 'Reader shows actual PDF title')
+            check(page.locator('#reader').get_attribute('data-total') == '10' and page.locator('#reader').get_attribute('data-page') == '6', 'Real PDF reports ten pages and renders specified Chinese page six')
+            check(page.locator('canvas').count() == 1, 'PDF raster canvas is off-DOM; display uses existing 3D canvas')
+            check(page.locator('#reader-original').get_attribute('href').endswith('/books/zh-0087_read.pdf'), 'Original link uses the same local PDF file')
+            check('dohliam' in page.locator('#reader-credit').inner_text() and 'Wiehan de Jager' in page.locator('#reader-credit').inner_text(), 'Reader preserves translation and illustration credits')
+            initial_bytes = int(page.locator('#reader').get_attribute('data-texture-bytes'))
+            check(0 < initial_bytes < 48 * 1024 * 1024 and page.locator('#reader').get_attribute('data-texture-count') == '1', 'Preview owns only one bounded page texture')
+            page.screenshot(path=str(OUT / 'pdf-proof.png'))
+            page.locator('#reader-zoom').click()
+            page.wait_for_function("document.querySelector('#reader').dataset.state === 'ready' && Number(document.querySelector('#reader').dataset.textureBytes) > " + str(initial_bytes))
+            check(int(page.locator('#reader').get_attribute('data-texture-bytes')) > initial_bytes, 'Zoom rasterizes a higher-resolution page rather than stretching old pixels')
+            page.screenshot(path=str(OUT / 'pdf-proof-zoom.png'))
+            page.keyboard.press('Escape')
+            check(page.locator('#reader').is_hidden() and page.locator('#reader').get_attribute('data-texture-count') == '0', 'Closing preview disposes its texture and hides controls')
+            check(page.locator('#read-book').evaluate('(button) => button === document.activeElement'), 'Closing preview returns focus to its trigger')
+            check(page.locator('html').get_attribute('data-motion') == 'paused', 'Reading preserves the environment pause preference')
             context.close()
 
             mobile = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=1, is_mobile=True, has_touch=True, reduced_motion='reduce')

@@ -60,6 +60,7 @@ export function createCameraRig({ camera, canvas, limits, views, invalidate = ()
 
   return {
     controls,
+    cancel,
     focus,
     setView,
     reset: () => setView(home),

@@ -86,8 +86,20 @@
         <p id="detail-description"></p>
         <dl class="detail-meta"><div><dt>归档纪年</dt><dd id="detail-year"></dd></div><div><dt>馆藏状态</dt><dd><i></i> 永久保存</dd></div></dl>
         <p class="fiction-note">这件藏品与背景故事均为虚构创作。</p>
+        <p id="document-note" class="document-note">暂无可阅读内容</p>
+        <button id="read-book" class="primary" type="button" hidden>预览真实 PDF</button>
         <button id="next-book" class="next-book" type="button">下一件典藏 <svg><use href="#i-arrow"/></svg></button>
       </dialog>
+      <section id="reader" aria-labelledby="reader-title" aria-busy="false" data-state="closed" hidden>
+        <header class="reader-header">
+          <div><p class="eyebrow">READING ROOM / 真实 PDF</p><h2 id="reader-title"></h2><p id="reader-credit"></p></div>
+          <button id="reader-close" type="button">关闭阅读 <span aria-hidden="true">×</span></button>
+        </header>
+        <footer class="reader-footer">
+          <div class="reader-controls"><span id="reader-page"></span><button id="reader-zoom" type="button">放大 150%</button><button id="reader-retry" type="button" hidden>重试</button><a id="reader-original" target="_blank" rel="noopener">打开原始 PDF ↗</a><a id="reader-source" target="_blank" rel="noopener">来源与署名 ↗</a></div>
+          <p id="reader-status" role="status" aria-live="polite"></p><small id="reader-resource"></small>
+        </footer>
+      </section>
       <div id="loading" role="status"><span class="loading-orbit"></span><strong>正在唤醒档案馆</strong><small>ASSEMBLING A UNIVERSE OF STORIES</small></div>
       <div id="error" role="alert" hidden></div>
       <p id="announcement" class="sr-only" role="status" aria-live="polite"></p>

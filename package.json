@@ -3,16 +3,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 4178 --strictPort",
-    "build": "vite build",
+    "dev": "node scripts/copy-pdf-assets.mjs && vite --host 127.0.0.1 --port 4178 --strictPort",
+    "build": "node scripts/copy-pdf-assets.mjs && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4178 --strictPort",
-    "test": "python3 tests/check_scene.py"
+    "test": "python3 tests/check_scene.py",
+    "typecheck": "tsc --noEmit"
   },
+  "engines": { "node": ">=22.13.0" },
   "dependencies": {
+    "pdfjs-dist": "6.3.289",
     "postprocessing": "6.39.4",
     "three": "0.180.0"
   },
   "devDependencies": {
+    "@types/three": "0.180.0",
+    "typescript": "7.0.2",
     "vite": "8.3.0"
   }
 }

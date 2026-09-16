@@ -3,3 +3,7 @@ dist/
 captures/
 __pycache__/
 .DS_Store
+public/pdfjs/
+.pi/goals/
+.pi/.goals-pool-snapshot.json
+.pi/subagents/
