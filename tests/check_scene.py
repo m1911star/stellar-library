@@ -14,14 +14,21 @@ OUT.mkdir(parents=True, exist_ok=True)
 assert (ROOT / 'dist' / 'index.html').is_file(), 'Run npm run build first.'
 passed, errors, external, requests, expected_errors = [], [], [], [], []
 pdf_observations = {}
+watched_pages = []
 
 
 def check(condition, description):
+    if not condition:
+        for candidate in reversed(watched_pages):
+            if not candidate.is_closed():
+                candidate.screenshot(path=str(OUT / 'failure.png'))
+                break
     assert condition, description
     passed.append(description)
 
 
 def watch(page, expected_http_error=False):
+    watched_pages.append(page)
     page.on('request', lambda request: requests.append(request.url))
     page.on('pageerror', lambda error: errors.append(str(error)))
     def console(message):
@@ -260,9 +267,22 @@ try:
             phone.locator('#close-detail').tap()
             phone.locator('#view-atrium').tap()
             check(phone.locator('html').get_attribute('data-view') == 'atrium', 'Touch navigation remains usable after closing detail')
-            open_reader(phone); reader_ready(phone, [1])
+            phone.locator('[data-book="1"]').click()
+            positions = phone.evaluate('''async () => { const ys=[]; for(let i=0;i<6;i++) { await new Promise(requestAnimationFrame); ys.push(document.querySelector('#read-book').getBoundingClientRect().y); } return ys; }''')
+            check(max(positions) == min(positions), 'Mobile read button does not oscillate under a hover left by the catalogue click')
+            phone.screenshot(path=str(OUT / 'pdf-phone-entry.png'))
+            phone.locator('#read-book').click(); reader_ready(phone, [1])
             check(phone.locator('#reader').get_attribute('data-layout') == 'single', 'Narrow viewport automatically uses one PDF page')
             jump(phone, 6); reader_ready(phone, [6]); phone.screenshot(path=str(OUT / 'pdf-mobile.png'))
+            reduced_contact = mobile.new_cdp_session(phone)
+            rbox = phone.locator('#world').bounding_box(); rx = rbox['x'] + rbox['width'] * 0.8; ry = rbox['y'] + rbox['height'] * 0.55
+            reduced_contact.send('Input.dispatchTouchEvent', {'type':'touchStart','touchPoints':[{'x':rx,'y':ry,'id':1}]})
+            reduced_contact.send('Input.dispatchTouchEvent', {'type':'touchMove','touchPoints':[{'x':rx-110,'y':ry,'id':1}]})
+            phone.wait_for_selector('#reader[data-state="dragging"]')
+            check(phone.locator('#reader').get_attribute('data-page') == '6', 'Reduced-motion touch drag waits for release before committing')
+            reduced_contact.send('Input.dispatchTouchEvent', {'type':'touchEnd','touchPoints':[]}); reader_ready(phone,[7])
+            phone.locator('#reader-prev').tap(); reader_ready(phone,[6]); reduced_contact.detach()
+            check(True, 'Reduced-motion touch can complete a forward/back reading flow')
             phone.set_viewport_size({'width': 1000, 'height': 700}); reader_ready(phone, [6, 7])
             check(phone.locator('#reader').get_attribute('data-page') == '6', 'Automatic responsive spread preserves the selected page')
             phone.locator('#reader-close').click(); released(phone)
@@ -331,7 +351,80 @@ try:
             normal.locator('#reader-close').click(); released(normal)
             resumed = normal.evaluate('window.__viewer.getState().frames'); normal.wait_for_timeout(300)
             check(normal.evaluate('window.__viewer.getState().frames') > resumed, 'Closing resumes background motion when that was the user preference')
+            normal.locator('#control').click()
+            entrance_snapshot = normal.evaluate('window.__viewer.getState()')
+            normal.locator('#read-book').click(); normal.wait_for_selector('#reader[data-state="opening"]')
+            normal.screenshot(path=str(OUT / 'pdf-opening.png'))
+            normal.locator('#reader-close').click(); released(normal)
+            check(all(abs(a-b) < 1e-7 for a,b in zip(entrance_snapshot['camera'], normal.evaluate('window.__viewer.getState().camera'))), 'Opening can reverse into close without losing the saved camera')
+            normal.locator('#read-book').click(); reader_ready(normal); jump(normal, 6); reader_ready(normal, [6,7])
+            normal.screenshot(path=str(OUT / 'pdf-bound-book.png'))
+            before_drag = normal_canvas.screenshot()
+            rect = normal_canvas.bounding_box(); x = rect['x'] + rect['width'] * 0.82; y = rect['y'] + rect['height'] * 0.55
+            normal.mouse.move(x,y); normal.mouse.down(); normal.mouse.move(x-rect['width']*0.36,y,steps=12)
+            normal.wait_for_selector('#reader[data-state="dragging"]'); normal.wait_for_timeout(80)
+            check(normal.locator('#reader').get_attribute('data-page') == '6', 'Holding a curved page does not prematurely commit the next page')
+            held_frames = normal.evaluate('window.__viewer.getState().frames'); normal.wait_for_timeout(180)
+            check(held_frames == normal.evaluate('window.__viewer.getState().frames'), 'A held, unmoving drag does not spin the render loop')
+            normal.screenshot(path=str(OUT / 'pdf-drag-held.png'))
+            normal.mouse.move(x-rect['width']*0.04,y,steps=12); normal.mouse.up(); reader_ready(normal,[6,7])
+            check(before_drag == normal_canvas.screenshot(), 'Dragging back to the start cancels to pixel-identical content')
+            normal.mouse.move(x,y); normal.mouse.down(); normal.mouse.move(x-rect['width']*0.4,y,steps=12); normal.mouse.up(); reader_ready(normal,[8,9])
+            check(True, 'Mouse release beyond the threshold commits one forward spread')
+            bx = rect['x'] + rect['width'] * 0.2
+            normal.mouse.move(bx,y); normal.mouse.down(); normal.mouse.move(bx+rect['width']*0.4,y,steps=12); normal.mouse.up(); reader_ready(normal,[6,7])
+            check(True, 'Dragging in the opposite direction turns backward correctly')
+            normal.mouse.move(x,y); normal.mouse.down(); normal.mouse.move(x-rect['width']*0.35,y,steps=10)
+            normal.wait_for_selector('#reader[data-state="dragging"]')
+            normal_canvas.dispatch_event('pointercancel', {'pointerId':1, 'pointerType':'mouse'}); normal.mouse.up(); reader_ready(normal,[6,7])
+            check(before_drag == normal_canvas.screenshot(), 'Pointer cancellation settles back without changing or mirroring the current page')
+            normal.mouse.move(x,y); normal.mouse.down(); normal.mouse.move(x-rect['width']*0.35,y,steps=10)
+            normal.wait_for_selector('#reader[data-state="dragging"]'); normal.evaluate('dispatchEvent(new Event("blur"))'); normal.mouse.up(); reader_ready(normal,[6,7])
+            check(True, 'A simulated window blur clears held pointer state')
+            normal.mouse.move(x,y); normal.mouse.down(); normal.mouse.move(x-rect['width']*0.35,y,steps=10)
+            normal.wait_for_selector('#reader[data-state="dragging"]'); normal.set_viewport_size({'width':700,'height':900}); reader_ready(normal,[6]); normal.mouse.up()
+            check(normal.locator('#reader').get_attribute('data-page') == '6', 'A viewport change cancels a held drag and keeps the reading anchor')
+            normal.set_viewport_size({'width':1440,'height':900}); reader_ready(normal,[6,7])
+            normal.locator('#reader-close').click(); normal.wait_for_selector('#reader[data-state="closing"]')
+            normal.evaluate('window.__viewer.setView("zenith")'); released(normal); normal.wait_for_timeout(500)
+            check(normal.locator('html').get_attribute('data-view') == 'zenith' and normal_canvas.evaluate('(canvas) => getComputedStyle(canvas).opacity') == '1', 'A new view interrupts the closing transition without a late camera or opacity write')
             normal_context.close()
+
+            # Native Chromium touch input, emulated viewport/DPR (not a physical phone).
+            touch_context = browser.new_context(viewport={'width':390,'height':844},device_scale_factor=2,is_mobile=True,has_touch=True,reduced_motion='no-preference')
+            touch = touch_context.new_page(); ready(touch,url)
+            touch.locator('[data-book="1"]').tap(); touch.locator('#read-book').tap(); reader_ready(touch,[1]); jump(touch,6)
+            touch_canvas = touch.locator('#world'); contact = touch_context.new_cdp_session(touch)
+            def touch_event(kind, points):
+                contact.send('Input.dispatchTouchEvent', {'type':kind,'touchPoints':[{'x':px,'y':py,'id':pid,'radiusX':4,'radiusY':4} for pid,px,py in points]})
+            box = touch_canvas.bounding_box(); tx=box['x']+box['width']*0.82; ty=box['y']+box['height']*0.55
+            touch_event('touchStart',[(1,tx,ty)])
+            for i in range(1,9): touch_event('touchMove',[(1,tx-box['width']*0.42*i/8,ty)])
+            touch.wait_for_selector('#reader[data-state="dragging"]'); touch.screenshot(path=str(OUT / 'pdf-touch-held.png'))
+            touch_event('touchEnd',[]); reader_ready(touch,[7])
+            check(True, 'Native emulated touch drag commits the next single page')
+            jump(touch,6)
+            touch_event('touchStart',[(1,tx,ty)]); touch_event('touchMove',[(1,tx-100,ty)])
+            touch.wait_for_selector('#reader[data-state="dragging"]'); touch_event('touchCancel',[]); reader_ready(touch,[6])
+            check(True, 'Native touchCancel returns to the same actual PDF page')
+            touch_event('touchStart',[(1,tx,ty)]); touch_event('touchMove',[(1,tx-100,ty)])
+            touch.wait_for_selector('#reader[data-state="dragging"]')
+            touch_event('touchStart',[(1,tx-100,ty),(2,tx-150,ty+30)]); touch_event('touchEnd',[]); reader_ready(touch,[6])
+            check(True, 'A second finger cancels the page drag instead of fighting OrbitControls')
+            touch.locator('#reader-zoom').select_option('2'); reader_ready(touch,[6])
+            touch.screenshot(path=str(OUT / 'pdf-phone-zoom.png'))
+            box=touch_canvas.bounding_box(); tx=box['x']+box['width']*0.75; ty=box['y']+box['height']*0.5
+            touch_event('touchStart',[(1,tx,ty)]); touch_event('touchMove',[(1,tx-80,ty+25)]); touch_event('touchEnd',[])
+            check(float(touch.locator('#reader-pan-x').input_value()) > 0 and touch.locator('#reader').get_attribute('data-page') == '6', 'Dragging while zoomed pans the PDF instead of accidentally turning or orbiting')
+            touch.screenshot(path=str(OUT / 'pdf-phone-pan.png'))
+            touch.locator('#reader-zoom').select_option('1'); reader_ready(touch,[6])
+            for width,height in [(390,844),(320,568),(844,390)]:
+                touch.set_viewport_size({'width':width,'height':height}); reader_ready(touch,[6])
+                touch.wait_for_function('''() => { const c=document.querySelector('#world').getBoundingClientRect(), h=document.querySelector('.reader-header').getBoundingClientRect(), f=document.querySelector('.reader-footer').getBoundingClientRect(); return c.height>50 && h.bottom<=c.top && c.bottom<=f.top; }''')
+                check(touch.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'{width}x{height}: reader has no horizontal document overflow')
+                check(touch.locator('#reader-next').bounding_box()['height'] >= 44 and touch.locator('#reader-close').bounding_box()['height'] >= 44, f'{width}x{height}: primary touch controls are at least 44 CSS pixels high')
+                touch.screenshot(path=str(OUT / f'pdf-phone-{width}x{height}.png'))
+            touch.locator('#reader-close').tap(); released(touch); contact.detach(); touch_context.close()
 
             # Test-only PDFs never enter public/ or the production catalogue.
             fixtures = ROOT / 'tests' / 'fixtures'

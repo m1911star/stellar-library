@@ -113,7 +113,8 @@ function start() {
     button.append(number, swatch, title, icon); button.addEventListener('click', () => showBook(i)); $('#book-list').append(button);
   }
   $('#read-book').addEventListener('click', async () => {
-    const source = CATALOG[selected]?.document;
+    const record = CATALOG[selected], artifact = world.artifacts[selected];
+    const source = record?.document;
     if (!source) return;
     const request = ++readerRequest;
     $('#read-book').disabled = true;
@@ -121,7 +122,7 @@ function start() {
       const { createReader } = await import('./reader.ts');
       if (request !== readerRequest || !detail.open) return;
       reader ??= createReader({ renderer, camera, controls: rig.controls, invalidate, onClose: () => { clearPointerState(); resize(); } });
-      clearPointerState(); rig.settle(); reader.open(source, $('#read-book')); resize();
+      clearPointerState(); rig.settle(); reader.open(source, $('#read-book'), { texture: artifact.coverTexture, color: record.color }); resize();
     } catch (error) {
       if (request === readerRequest) {
         $('#document-note').textContent = '阅读模块加载失败，请重试。';

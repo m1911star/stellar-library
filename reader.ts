@@ -9,6 +9,8 @@ export type ReadingDocument = {
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const PAGE_HEIGHT = 6;
 type PreparedPages = { owner: PdfPages; next: (PageTexture | null)[]; target: number; mode: Layout; width: number; request: number };
+type ReadingCover = { texture: THREE.Texture; color: string };
+type Gesture = { id: number; x: number; y: number; kind: 'pending' | 'turn' | 'pan'; direction: number; progress: number; panX: number; panY: number; released: boolean };
 
 /** A separate reading root, not a second renderer/camera/render loop. */
 export function createReader({ renderer, camera, controls, invalidate, onClose }: {
@@ -17,17 +19,30 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
 }) {
   const panel = element('reader'), status = element('reader-status');
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#08131b');
-  const geometry = new THREE.PlaneGeometry(1, 1);
+  const book = new THREE.Group(); book.rotation.x = -0.035; scene.add(book);
+  const geometry = new THREE.PlaneGeometry(1, 1), boxGeometry = new THREE.BoxGeometry(1, 1, 1);
+  const clothMaterial = new THREE.MeshBasicMaterial({ color: '#17353e', toneMapped: false });
+  const edgeMaterial = new THREE.MeshBasicMaterial({ color: '#d8d3c1', toneMapped: false });
+  const foilMaterial = new THREE.LineBasicMaterial({ color: '#c9af7c', toneMapped: false });
+  const cutMaterial = new THREE.LineBasicMaterial({ color: '#9e9b8b', transparent: true, opacity: 0.55, toneMapped: false });
+  const spine = new THREE.Mesh(boxGeometry, clothMaterial); book.add(spine);
+  let bindingWidth = 0;
   const paperMaterial = new THREE.MeshBasicMaterial({ color: 'white', toneMapped: false, fog: false });
   const leaves = [0, 1].map(() => {
     const root = new THREE.Group();
     const paper = new THREE.Mesh(geometry, paperMaterial);
     const ink = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ toneMapped: false, fog: false }));
-    ink.position.z = 0.002; root.add(paper, ink); scene.add(root); root.visible = false;
-    return { root, paper, ink };
+    const board = new THREE.Mesh(boxGeometry, clothMaterial); board.position.z = -0.235;
+    const block = new THREE.Mesh(boxGeometry, edgeMaterial); block.position.z = -0.12;
+    const foil = new THREE.LineLoop(new THREE.BufferGeometry(), foilMaterial);
+    const cuts = new THREE.LineSegments(new THREE.BufferGeometry(), cutMaterial);
+    // Borrow the existing exhibit cover texture: never dispose the library's shared artwork here.
+    const jacket = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ toneMapped: false })); jacket.position.z = -0.264; jacket.rotation.y = Math.PI;
+    ink.position.z = 0.002; root.add(board, block, foil, cuts, jacket, paper, ink); book.add(root); root.visible = false;
+    return { root, paper, ink, board, block, foil, cuts, jacket };
   });
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const turning = new THREE.Group(); scene.add(turning); turning.visible = false; turning.position.z = 0.004;
+  const turning = new THREE.Group(); book.add(turning); turning.visible = false; turning.position.z = 0.004;
   const flipSurfaces = [THREE.DoubleSide, THREE.FrontSide, THREE.BackSide].map((side, index) => {
     const geometry = new THREE.PlaneGeometry(1, 1, 24, 1);
     if (index === 2) {
@@ -38,18 +53,21 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     turning.add(mesh);
     return { mesh, base: new Float32Array(geometry.attributes.position.array), page: null as PageTexture | null, offset: index === 0 ? 0 : index === 1 ? 0.002 : -0.002 };
   });
-  let motion: (PreparedPages & { direction: number; elapsed: number; progress: number }) | null = null;
+  let motion: (PreparedPages & { direction: number; elapsed: number; progress: number; from: number; to: number; duration: number; accept: boolean; held: boolean }) | null = null;
+  let travel: { elapsed: number; out: boolean; fromDistance: number; freezeFold: boolean; fromClosed: number; fromOpacity: number } | null = null;
+  let entranceWanted = false, cover: ReadingCover | null = null, drag: Gesture | null = null;
+  const pointers = new Set<number>();
   let active = false, generation = 0, anchor = 1, total = 0, zoom = 1, aspect = 1;
   let layout: Layout = 'spread';
   let pages: PdfPages | null = null, source: ReadingDocument | null = null;
   let shown: (PageTexture | null)[] = [], rasterWidth = 0;
   let retirement: Promise<unknown> = Promise.resolve();
-  let snapshot: { position: THREE.Vector3; target: THREE.Vector3; enabled: boolean; focus: HTMLElement | null; canvasLabel: string } | null = null;
+  let snapshot: { position: THREE.Vector3; target: THREE.Vector3; enabled: boolean; focus: HTMLElement | null; canvasLabel: string; pixelRatio: number } | null = null;
 
   const visiblePages = () => shown.filter((page): page is PageTexture => page !== null);
   const desiredLayout = (): Layout => {
     const value = element<HTMLSelectElement>('reader-layout').value;
-    return value === 'auto' ? (innerWidth < 760 ? 'single' : 'spread') : value as Layout;
+    return value === 'auto' ? (innerWidth < 900 ? 'single' : 'spread') : value as Layout;
   };
   function requestedWidth(mode: Layout) {
     const canvas = renderer.domElement;
@@ -68,7 +86,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   }
   function state(value: string, message: string) {
     panel.dataset.state = value; status.textContent = message;
-    panel.setAttribute('aria-busy', String(value === 'loading' || value === 'turning'));
+    panel.setAttribute('aria-busy', String(['loading', 'turning', 'dragging', 'opening', 'closing'].includes(value)));
     const ready = value === 'ready';
     for (const id of ['reader-jump', 'reader-submit', 'reader-layout', 'reader-zoom']) element<HTMLInputElement>(id).disabled = !ready;
     element<HTMLButtonElement>('reader-prev').disabled = !ready || adjacentPage(anchor, total, layout, -1) === anchor;
@@ -77,13 +95,42 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     invalidate();
   }
 
+  function travelFraction() {
+    if (!travel) return 1;
+    const t = Math.min(1, travel.elapsed / (travel.out ? 0.32 : 0.48));
+    return t * t * (3 - 2 * t);
+  }
+  function closedFraction() {
+    if (!travel) return 0;
+    return travel.out ? travel.fromClosed + (1 - travel.fromClosed) * travelFraction() : 1 - travelFraction();
+  }
+
+  function bindingPose() {
+    const width = PAGE_HEIGHT * aspect, folded = closedFraction(), fold = travel?.freezeFold ? 0 : folded * 1.5;
+    for (const [index, leaf] of leaves.entries()) {
+      const side = layout === 'spread' ? (index === 0 ? -1 : 1) : 0;
+      leaf.root.position.set(side * width / 2 * Math.cos(fold), 0, side ? width / 2 * Math.sin(fold) : 0);
+      leaf.root.rotation.y = side ? -side * fold : -fold * 0.35;
+    }
+    spine.visible = shown.length > 0 && (layout === 'spread' || !turning.visible);
+    spine.position.set(layout === 'spread' ? 0 : -width / 2 - 0.04, 0, -0.12);
+    spine.scale.set(0.13, PAGE_HEIGHT + 0.18, 0.26);
+    book.position.y = -0.18 * folded;
+    if (travel) renderer.domElement.style.opacity = String(travel.out ? travel.fromOpacity * (1 - travelFraction()) : 0.3 + 0.7 * travelFraction());
+  }
+
   function frame() {
     if (!active) return;
-    camera.clearViewOffset();
+    bindingPose(); camera.clearViewOffset();
     const width = PAGE_HEIGHT * aspect * (layout === 'spread' ? 2 : 1);
     const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    const distance = Math.max(PAGE_HEIGHT, width / camera.aspect) / (2 * tan) * 1.10 / zoom
-      + (motion ? PAGE_HEIGHT * aspect * Math.sin(Math.PI * motion.progress) : 0);
+    let distance = Math.max(PAGE_HEIGHT, width / camera.aspect) / (2 * tan) * 1.10 / zoom;
+    if (motion) {
+      const safeDistance = PAGE_HEIGHT * aspect * (layout === 'spread' ? 1.1 : 0.6) + PAGE_HEIGHT / (2 * tan) * 1.08;
+      distance += Math.max(0, safeDistance - distance) * Math.sin(Math.PI * motion.progress);
+    }
+    if (travel) distance = travel.out ? travel.fromDistance * (1 + closedFraction() * 0.22)
+      : distance * (1 + closedFraction() * 0.12) + PAGE_HEIGHT * aspect * closedFraction() * 0.8;
     const heightInView = distance * tan * 2, widthInView = heightInView * camera.aspect;
     const x = Number(element<HTMLInputElement>('reader-pan-x').value) / 100 * Math.max(0, (width - widthInView) / 2);
     const y = Number(element<HTMLInputElement>('reader-pan-y').value) / 100 * Math.max(0, (PAGE_HEIGHT - heightInView) / 2);
@@ -92,6 +139,22 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
 
   function paint(display = shown) {
     const width = PAGE_HEIGHT * aspect;
+    if (bindingWidth !== width) {
+      bindingWidth = width;
+      for (const [index, leaf] of leaves.entries()) {
+        leaf.board.scale.set(width + 0.2, PAGE_HEIGHT + 0.2, 0.055); leaf.block.scale.set(width, PAGE_HEIGHT, 0.2);
+        const jacketHeight = Math.min(PAGE_HEIGHT - 0.3, (width - 0.3) / 0.75);
+        leaf.jacket.scale.set(jacketHeight * 0.75, jacketHeight, 1);
+        leaf.foil.geometry.setFromPoints([[-1,-1], [1,-1], [1,1], [-1,1]].map(([x,y]) => new THREE.Vector3(x * (width / 2 + 0.07), y * (PAGE_HEIGHT / 2 + 0.07), -0.204)));
+        const cuts: THREE.Vector3[] = [];
+        for (let layer = 0; layer < 8; layer++) {
+          const z = -0.035 - layer * 0.023, x = (index === 0 ? -1 : 1) * width / 2;
+          cuts.push(new THREE.Vector3(-width / 2, -PAGE_HEIGHT / 2, z), new THREE.Vector3(width / 2, -PAGE_HEIGHT / 2, z),
+            new THREE.Vector3(x, -PAGE_HEIGHT / 2, z), new THREE.Vector3(x, PAGE_HEIGHT / 2, z));
+        }
+        leaf.cuts.geometry.setFromPoints(cuts); leaf.cuts.geometry.computeBoundingSphere(); leaf.foil.geometry.computeBoundingSphere();
+      }
+    }
     for (const [index, leaf] of leaves.entries()) {
       leaf.root.visible = index < display.length;
       leaf.root.position.set(layout === 'spread' ? (index === 0 ? -1 : 1) * width / 2 : 0, 0, 0);
@@ -155,7 +218,12 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     element('reader-page').textContent = `PDF ${numbers.join('–')} / ${total} 页`;
     element<HTMLInputElement>('reader-jump').value = String(anchor);
     element<HTMLInputElement>('reader-jump').removeAttribute('aria-invalid');
-    state('ready', `${layout === 'spread' ? '双页' : '单页'}阅读 · ${zoom > 1 ? '用位置滑块查看放大页面的其余部分。' : '可翻页、跳页或放大；文字选择请打开原始 PDF。'}`);
+    state('ready', readingHint());
+    if (entranceWanted) {
+      entranceWanted = false;
+      travel = { elapsed: 0, out: false, fromDistance: camera.position.z, freezeFold: false, fromClosed: 1, fromOpacity: 0.3 };
+      state('opening', '正在展开书页…'); frame();
+    }
     void prefetch(owner, anchor, layout, width); resize();
   }
 
@@ -170,22 +238,52 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     }
     if (layout === 'spread') paint(direction > 0 ? [shown[0], next[1]] : [next[0], shown[1]]);
     else for (const leaf of leaves) leaf.root.visible = false;
-    motion = { ...prepared, direction, elapsed: 0, progress: direction > 0 ? 0 : 1 };
+    const from = direction > 0 ? 0 : 1;
+    motion = { ...prepared, direction, elapsed: 0, progress: from, from, to: 1 - from, duration: 0.64, accept: true, held: false };
     panel.dataset.flipFront = String(front?.number ?? 'blank'); panel.dataset.flipBack = String(back?.number ?? 'blank');
     turning.visible = true; state('turning', '正在翻页…页码将在完成后更新。'); poseTurn();
   }
 
+  function readingHint() {
+    return zoom > 1 ? '拖动平移放大页面；也可用位置滑块。回到适合页面后可拖动翻页。'
+      : `${layout === 'spread' ? '双页' : '单页'} · 向左拖动翻下一页，向右返回；可用按钮或方向键。`;
+  }
+
+  function finishCancel() {
+    clearTurn(); pages?.pin(visiblePages()); paint();
+    state('ready', `已取消翻页，仍在第 ${anchor} 页。`);
+  }
+
+  function settleTurn(accept: boolean) {
+    if (!motion) return;
+    motion.held = false; motion.accept = accept; motion.elapsed = 0; motion.from = motion.progress;
+    motion.to = accept ? (motion.direction > 0 ? 1 : 0) : (motion.direction > 0 ? 0 : 1);
+    motion.duration = 0.22 + Math.abs(motion.to - motion.from) * 0.35;
+    state('turning', accept ? '正在完成翻页…' : '正在恢复原页…');
+    if (reducedMotion.matches) { if (accept) commit(motion); else finishCancel(); }
+    else invalidate();
+  }
+
   function update(dt: number) {
-    if (!motion) return false;
-    motion.elapsed = Math.min(0.64, motion.elapsed + dt);
-    const t = motion.elapsed / 0.64, eased = t * t * (3 - 2 * t);
-    motion.progress = motion.direction > 0 ? eased : 1 - eased;
-    if (t === 1 || reducedMotion.matches) commit(motion);
+    if (travel) {
+      travel.elapsed += dt;
+      if (travelFraction() === 1 || reducedMotion.matches) {
+        const out = travel.out; travel = null; renderer.domElement.style.opacity = '1';
+        if (out) close(); else { paint(); state('ready', readingHint()); resize(); }
+      } else frame();
+      return !!travel;
+    }
+    if (!motion || motion.held) return false;
+    motion.elapsed = Math.min(motion.duration, motion.elapsed + dt);
+    const t = motion.elapsed / motion.duration, eased = t * t * (3 - 2 * t);
+    motion.progress = motion.from + (motion.to - motion.from) * eased;
+    if (t === 1 || reducedMotion.matches) { if (motion.accept) commit(motion); else finishCancel(); }
     else poseTurn();
     return !!motion;
   }
 
-  async function show(target: number, direction = 0) {
+  async function show(target: number, direction = 0, gesture?: Gesture) {
+    if (!gesture && drag) cancelGesture(true);
     const owner = pages;
     if (!owner || !active) return;
     const request = ++generation, mode = desiredLayout(), width = requestedWidth(mode);
@@ -199,23 +297,55 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
         next.push(data); owner.pin([...visiblePages(), ...next.filter((page): page is PageTexture => page !== null)]);
       }
       const prepared = { owner, next, target, mode, width, request };
-      if (direction && shown.length === next.length && mode === layout && !reducedMotion.matches) animate(prepared, direction);
+      if (gesture && !gesture.released) {
+        animate(prepared, direction);
+        motion!.held = true; motion!.progress = direction > 0 ? gesture.progress : 1 - gesture.progress;
+        if (reducedMotion.matches) { turning.visible = false; paint(); } else poseTurn();
+        state('dragging', '松手完成翻页，向起点拖回可取消。');
+      } else if (direction && shown.length === next.length && mode === layout && !reducedMotion.matches) animate(prepared, direction);
       else commit(prepared);
     } catch (error) {
       if (!active || request !== generation || pages !== owner) return;
+      if (gesture && drag === gesture) { drag = null; gesture.released = true; releasePointer(gesture); }
       owner.pin(visiblePages()); state('error', pdfErrorMessage(error));
     }
   }
 
+  let viewportSize = '';
+  function measureTools() {
+    if (!active) return;
+    for (const [selector, property] of [['.reader-header', '--reader-top'], ['.reader-footer', '--reader-bottom']]) {
+      const height = `${Math.ceil(panel.querySelector(selector)!.getBoundingClientRect().height) + 10}px`;
+      if (document.documentElement.style.getPropertyValue(property) !== height) document.documentElement.style.setProperty(property, height);
+    }
+  }
   function resize() {
     if (!active) return;
+    measureTools();
+    const size = `${renderer.domElement.clientWidth}:${renderer.domElement.clientHeight}`;
+    if (viewportSize && size !== viewportSize && drag) cancelGesture(true);
+    viewportSize = size;
     frame();
     if (pages && total && panel.dataset.state === 'ready' && (desiredLayout() !== layout || requestedWidth(layout) > rasterWidth)) void show(anchor);
   }
 
+  function requestClose() {
+    if (!active) return;
+    if (reducedMotion.matches || !shown.length || travel?.out) { close(); return; }
+    if (drag) cancelGesture(true);
+    const fromClosed = closedFraction(), fromOpacity = Number(renderer.domElement.style.opacity || 1);
+    const freezeFold = !!motion;
+    motion = null; pages?.cancelPending(); ++generation; entranceWanted = false;
+    travel = { elapsed: 0, out: true, fromDistance: camera.position.z, freezeFold, fromClosed, fromOpacity };
+    state('closing', '正在返回档案馆…'); invalidate();
+  }
+
   function close() {
     if (!active) return;
+    if (drag) cancelGesture(true);
+    pointers.clear(); travel = null; entranceWanted = false;
     active = false; ++generation; clearTurn();
+    renderer.domElement.style.opacity = '1';
     const owner = pages; pages = null;
     shown = []; for (const leaf of leaves) { leaf.root.visible = false; leaf.ink.material.map = null; }
     if (owner) {
@@ -230,21 +360,28 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
       camera.position.copy(snapshot.position); controls.target.copy(snapshot.target);
       controls.enabled = snapshot.enabled; controls.update();
       renderer.domElement.setAttribute('aria-label', snapshot.canvasLabel);
+      renderer.setPixelRatio(snapshot.pixelRatio);
       snapshot.focus?.focus({ preventScroll: true }); snapshot = null;
     }
     onClose(); invalidate();
   }
 
-  function open(documentSource: ReadingDocument, trigger?: HTMLElement | null) {
+  function open(documentSource: ReadingDocument, trigger?: HTMLElement | null, artwork?: ReadingCover) {
     const focus = trigger ?? snapshot?.focus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    close(); source = documentSource; active = true; zoom = 1; total = 0; anchor = 1; aspect = 1; rasterWidth = 0;
+    close(); source = documentSource; cover = artwork ?? cover; active = true; zoom = 1; total = 0; anchor = 1; aspect = 1; rasterWidth = 0;
+    entranceWanted = !reducedMotion.matches; bindingWidth = 0; viewportSize = '';
+    if (cover) {
+      clothMaterial.color.set('#0e2631').lerp(new THREE.Color(cover.color), 0.18);
+      for (const leaf of leaves) { leaf.jacket.material.map = cover.texture; leaf.jacket.material.needsUpdate = true; }
+    }
     const request = ++generation;
     snapshot = { position: camera.position.clone(), target: controls.target.clone(), enabled: controls.enabled,
-      canvasLabel: renderer.domElement.getAttribute('aria-label') ?? '', focus };
-    controls.enabled = false;
-    renderer.domElement.setAttribute('aria-label', '真实 PDF 的 3D 书页；使用阅读工具翻页、跳页和缩放，Escape 关闭。');
+      canvasLabel: renderer.domElement.getAttribute('aria-label') ?? '', pixelRatio: renderer.getPixelRatio(), focus };
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); controls.enabled = false;
+    renderer.domElement.setAttribute('aria-label', '真实 PDF 的 3D 书页。左右拖动或方向键翻页；放大后拖动平移，Escape 关闭。');
     panel.hidden = false; document.documentElement.dataset.reading = 'true';
     element('reader-title').textContent = source.title; element('reader-credit').textContent = source.attribution;
+    element('reader-credit').title = source.attribution;
     element<HTMLAnchorElement>('reader-original').href = `${import.meta.env.BASE_URL}${source.file}`;
     element<HTMLAnchorElement>('reader-source').href = source.sourceUrl;
     element<HTMLAnchorElement>('reader-rights').href = `${import.meta.env.BASE_URL}${source.licenseEvidence}`;
@@ -254,7 +391,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     element('reader-pan').hidden = true; layout = desiredLayout();
     panel.dataset.page = '1'; panel.dataset.total = '0'; panel.dataset.pages = '[]';
     for (const key of ['textureCount', 'textureBytes', 'activeRenders', 'pendingTasks', 'peakBytes', 'peakPages', 'rendered']) panel.dataset[key] = '0';
-    state('loading', '正在加载真实 PDF…'); element('reader-close').focus(); frame();
+    state('loading', '正在加载真实 PDF…'); element('reader-close').focus(); measureTools(); frame();
     void (async () => {
       try {
         await retirement;
@@ -280,15 +417,88 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     const target = adjacentPage(anchor, total, layout, direction);
     if (target !== anchor) void show(target, direction);
   }
+  function releasePointer(gesture: Gesture) {
+    pointers.delete(gesture.id);
+    if (renderer.domElement.hasPointerCapture(gesture.id)) renderer.domElement.releasePointerCapture(gesture.id);
+    renderer.domElement.style.cursor = 'grab';
+  }
+
+  function cancelGesture(immediate = false) {
+    const gesture = drag;
+    if (!gesture) return;
+    drag = null; gesture.released = true; releasePointer(gesture);
+    if (gesture.kind !== 'turn') return;
+    if (motion?.held) { if (immediate) finishCancel(); else settleTurn(false); }
+    else {
+      ++generation; pages?.cancelPending(); pages?.pin(visiblePages());
+      state('ready', `已取消翻页，仍在第 ${anchor} 页。`); paint();
+    }
+  }
+
+  function pointerDown(event: PointerEvent) {
+    if (!active || event.button !== 0) return;
+    pointers.add(event.pointerId);
+    if (pointers.size > 1) { cancelGesture(true); return; }
+    if (panel.dataset.state !== 'ready') return;
+    event.preventDefault();
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: zoom > 1 ? 'pan' : 'pending',
+      direction: 0, progress: 0, panX: Number(element<HTMLInputElement>('reader-pan-x').value), panY: Number(element<HTMLInputElement>('reader-pan-y').value), released: false };
+    renderer.domElement.setPointerCapture(event.pointerId); renderer.domElement.style.cursor = 'grabbing';
+  }
+
+  function pointerMove(event: PointerEvent) {
+    if (!active || !drag || drag.id !== event.pointerId) return;
+    const gesture = drag, dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
+    if (gesture.kind === 'pan') {
+      element<HTMLInputElement>('reader-pan-x').value = String(THREE.MathUtils.clamp(gesture.panX - dx / renderer.domElement.clientWidth * 200 / (zoom - 1), -100, 100));
+      element<HTMLInputElement>('reader-pan-y').value = String(THREE.MathUtils.clamp(gesture.panY + dy / renderer.domElement.clientHeight * 200 / (zoom - 1), -100, 100));
+      frame(); return;
+    }
+    if (gesture.kind === 'pending') {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+      if (Math.abs(dy) > Math.abs(dx) * 1.2) { cancelGesture(true); return; }
+      gesture.direction = dx < 0 ? 1 : -1;
+      const target = adjacentPage(anchor, total, layout, gesture.direction);
+      if (target === anchor) { cancelGesture(true); return; }
+      gesture.kind = 'turn';
+      void show(target, gesture.direction, gesture);
+    }
+    gesture.progress = THREE.MathUtils.clamp(-dx * gesture.direction / (renderer.domElement.clientWidth * (layout === 'single' ? 0.65 : 0.5)), 0, 1);
+    if (motion?.held) {
+      motion.progress = gesture.direction > 0 ? gesture.progress : 1 - gesture.progress;
+      if (!reducedMotion.matches) poseTurn();
+    }
+  }
+
+  function pointerUp(event: PointerEvent) {
+    pointers.delete(event.pointerId);
+    if (!drag || drag.id !== event.pointerId) return;
+    const gesture = drag;
+    if (gesture.kind === 'turn' && gesture.progress < 0.28) { cancelGesture(); return; }
+    drag = null; gesture.released = true; releasePointer(gesture);
+    if (motion?.held) settleTurn(true);
+  }
+  function pointerCancel(event: PointerEvent) {
+    pointers.delete(event.pointerId);
+    if (drag?.id === event.pointerId) cancelGesture();
+  }
+  const blur = () => { pointers.clear(); cancelGesture(true); };
+  const visibility = () => { if (document.hidden) blur(); };
+  const inputEvents = { pointerdown: pointerDown, pointermove: pointerMove, pointerup: pointerUp, pointercancel: pointerCancel, lostpointercapture: pointerCancel };
+  for (const [name, handler] of Object.entries(inputEvents)) renderer.domElement.addEventListener(name, handler as EventListener);
+  addEventListener('blur', blur); document.addEventListener('visibilitychange', visibility);
+  const toolObserver = new ResizeObserver(measureTools);
+  toolObserver.observe(panel.querySelector('.reader-header')!); toolObserver.observe(panel.querySelector('.reader-footer')!);
+
   function keydown(event: KeyboardEvent) {
     if (!active) return;
-    if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+    if (event.key === 'Escape') { event.preventDefault(); requestClose(); return; }
     const target = event.target;
     if (target instanceof HTMLElement && (target.matches('input,select,textarea') || target.isContentEditable)) return;
     if (target !== renderer.domElement && !(target instanceof Node && panel.contains(target))) return;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); turn(event.key === 'ArrowLeft' ? -1 : 1); }
   }
-  element('reader-close').addEventListener('click', close);
+  element('reader-close').addEventListener('click', requestClose);
   element('reader-prev').addEventListener('click', () => turn(-1));
   element('reader-next').addEventListener('click', () => turn(1));
   element('reader-jump-form').addEventListener('submit', event => {
@@ -311,8 +521,11 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   element('reader-retry').addEventListener('click', () => { if (source) open(source); });
   return { open, close, resize, keydown, update, scene, get active() { return active; },
     dispose() {
-      close(); geometry.dispose(); paperMaterial.dispose();
-      for (const leaf of leaves) leaf.ink.material.dispose();
+      close(); toolObserver.disconnect();
+      for (const [name, handler] of Object.entries(inputEvents)) renderer.domElement.removeEventListener(name, handler as EventListener);
+      removeEventListener('blur', blur); document.removeEventListener('visibilitychange', visibility);
+      geometry.dispose(); boxGeometry.dispose(); paperMaterial.dispose(); clothMaterial.dispose(); edgeMaterial.dispose(); foilMaterial.dispose(); cutMaterial.dispose();
+      for (const leaf of leaves) { leaf.ink.material.dispose(); leaf.jacket.material.dispose(); leaf.foil.geometry.dispose(); leaf.cuts.geometry.dispose(); }
       for (const surface of flipSurfaces) { surface.mesh.geometry.dispose(); surface.mesh.material.dispose(); }
     } };
 }

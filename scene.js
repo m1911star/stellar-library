@@ -358,7 +358,7 @@ export function createScene({ renderer }) {
     const halo = mesh(new THREE.TorusGeometry(1.8, 0.02, 6, 64), trimMaterial, pedestal, 0, 2.22, 0); halo.rotation.x = Math.PI / 2; halo.visible = false;
     const proxy = mesh(new THREE.BoxGeometry(2.22, 3.08, 0.73), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), root);
     proxy.userData.artifactIndex = i; pickables.push(proxy);
-    artifacts.push({ root, halo, trimMaterial, phase: i * 1.2, baseRotation: root.rotation.y });
+    artifacts.push({ root, halo, trimMaterial, coverTexture: texture, phase: i * 1.2, baseRotation: root.rotation.y });
   });
 
   // Far field: faint stars and a single crescent world, with no remote textures.

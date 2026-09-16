@@ -97,15 +97,14 @@
         </header>
         <footer class="reader-footer">
           <div class="reader-controls">
-            <button id="reader-prev" type="button" aria-label="上一页">←</button><span id="reader-page"></span><button id="reader-next" type="button" aria-label="下一页">→</button>
-            <form id="reader-jump-form" novalidate><label for="reader-jump">跳到</label><input id="reader-jump" type="number" min="1" step="1" inputmode="numeric" aria-label="PDF 页码" /><button id="reader-submit" type="submit">前往</button></form>
-            <label>版面 <select id="reader-layout"><option value="auto">自动</option><option value="single">单页</option><option value="spread">双页</option></select></label>
-            <label>缩放 <select id="reader-zoom"><option value="1">适合页面</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
+            <div class="reader-pager"><button id="reader-prev" type="button" aria-label="上一页">←</button><span id="reader-page"></span><button id="reader-next" type="button" aria-label="下一页">→</button><select id="reader-layout" aria-label="阅读版面"><option value="auto">自动</option><option value="single">单页</option><option value="spread">双页</option></select></div>
+            <form id="reader-jump-form" novalidate><label for="reader-jump">页码</label><input id="reader-jump" type="number" min="1" step="1" inputmode="numeric" aria-label="PDF 页码" /><button id="reader-submit" type="submit">前往</button></form>
+            <label class="reader-zoom-control">缩放 <select id="reader-zoom"><option value="1">适合页面</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
             <button id="reader-retry" type="button" hidden>重试</button>
           </div>
           <div id="reader-pan" hidden><label>水平位置 <input id="reader-pan-x" type="range" min="-100" max="100" value="0" /></label><label>垂直位置 <input id="reader-pan-y" type="range" min="-100" max="100" value="100" /></label></div>
           <p id="reader-status" role="status" aria-live="polite"></p>
-          <div class="reader-links"><a id="reader-original" target="_blank" rel="noopener">打开原始 PDF ↗</a><a id="reader-source" target="_blank" rel="noopener">作品来源 ↗</a><a id="reader-rights" target="_blank" rel="noopener">许可与署名 ↗</a><small id="reader-resource"></small></div>
+          <div class="reader-links"><a id="reader-original" target="_blank" rel="noopener" aria-label="打开原始 PDF（新标签页）">原始 PDF ↗</a><a id="reader-source" target="_blank" rel="noopener">来源 ↗</a><a id="reader-rights" target="_blank" rel="noopener">许可/署名 ↗</a><small id="reader-resource"></small></div>
         </footer>
       </section>
       <div id="loading" role="status"><span class="loading-orbit"></span><strong>正在唤醒档案馆</strong><small>ASSEMBLING A UNIVERSE OF STORIES</small></div>
