@@ -1,6 +1,7 @@
 """Browser regression: npm run typecheck && npm run build && npm test. No extra test framework."""
 import hashlib
 import json
+import math
 import platform
 import subprocess
 import tarfile
@@ -20,6 +21,7 @@ assert (ROOT / 'dist' / 'index.html').is_file(), 'Run npm run build first.'
 passed, errors, external, requests, expected_errors = [], [], [], [], []
 pdf_observations = {}
 music_observations = {}
+character_observations = {}
 watched_pages = []
 
 
@@ -75,6 +77,13 @@ def jump(page, number):
     page.locator('#reader-jump').fill(str(number))
     page.locator('#reader-submit').click()
     reader_ready(page)
+
+
+def hold_key(page, key, milliseconds):
+    page.keyboard.down(key)
+    page.wait_for_timeout(milliseconds)
+    page.keyboard.up(key)
+    page.wait_for_timeout(100)
 
 
 def reader_stats(page):
@@ -372,6 +381,80 @@ try:
             check(failed_music.locator('#music-audio').evaluate('(node) => !node.paused'), 'The same music control retries successfully after a loading failure')
             failed_music.locator('#music-play').click(); failed_music_context.close()
 
+            # Kinematic multi-surface roaming: player input, support bounds, NPC lifecycle and reader handoff.
+            walk_context = browser.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
+            walk = walk_context.new_page(); ready(walk, url)
+            initial_walk = walk.evaluate('window.__viewer.getState().walk')
+            inner, outer = initial_walk['bounds']['inner'], initial_walk['bounds']['outer']
+            check(not initial_walk['active'] and len(initial_walk['npcs']) == 6, 'One opt-in player and six roaming NPCs are created without forcing character mode')
+            check(all(inner <= math.hypot(point[0], point[2]) <= outer for point in initial_walk['npcs']), 'Every NPC starts on the declared ground-floor walkable annulus')
+            walk.wait_for_timeout(350)
+            check(walk.evaluate('window.__viewer.getState().walk.npcs') == initial_walk['npcs'], 'Reduced-motion pause keeps ambient NPCs stationary')
+            walk.locator('#walk').click(); walk.wait_for_function('document.documentElement.dataset.walking === "true"')
+            entered_walk = walk.evaluate('window.__viewer.getState()')
+            player = entered_walk['walk']['player']; target = [player[0], player[1] + 1.2, player[2]]
+            camera_distance = math.sqrt(sum((entered_walk['camera'][i] - target[i]) ** 2 for i in range(3)))
+            check(entered_walk['walk']['active'] and walk.locator('#walk').get_attribute('aria-pressed') == 'true' and walk.locator('#walk-controls').is_visible(), 'The roam control exposes a truthful player and accessible movement HUD')
+            check(4 <= camera_distance <= 14.01 and entered_walk['controlsEnabled'], 'Character mode uses the existing bounded OrbitControls camera as a third-person rig')
+            walk.screenshot(path=str(OUT / 'walk-player.png'))
+            hold_key(walk, 's', 4000)
+            outer_state = walk.evaluate('window.__viewer.getState().walk'); outer_player = outer_state['player']
+            check(outer - 0.08 <= math.hypot(outer_player[0], outer_player[2]) <= outer + 1e-6, 'Holding outward movement stops the whole character at the visible outer walkway clearance')
+            outward = [outer_player[0] - player[0], outer_player[2] - player[2]]; outward_length = math.hypot(*outward)
+            check(sum(outer_state['playerFacing'][i] * outward[i] / outward_length for i in range(2)) > 0.999, 'Visible character facing aligns with actual travel instead of sliding or walking backward')
+            hold_key(walk, 'w', 4200); hold_key(walk, 'd', 1250); hold_key(walk, 'w', 650)
+            walk.wait_for_function('window.__viewer.getState().walk.nearestArtifact >= 0', timeout=5000)
+            near_state = walk.evaluate('window.__viewer.getState().walk')
+            check(walk.locator('#walk-interact').is_visible() and '按 E' in walk.locator('#walk-status').inner_text(), 'Approaching a physical pedestal reveals the nearby catalogue interaction')
+            walk.screenshot(path=str(OUT / 'walk-interact.png'))
+            walk.keyboard.press('e'); walk.wait_for_selector('#book-detail[open]')
+            check(walk.locator('html').get_attribute('data-selection') == f"A-{near_state['nearestArtifact'] + 1:03d}", 'Keyboard interaction opens the stable catalogue ID nearest to the player')
+            player_at_detail = walk.evaluate('window.__viewer.getState().walk.player')
+            walk.keyboard.press('Escape'); walk.wait_for_function('document.documentElement.dataset.view === "walk"')
+            check(walk.evaluate('window.__viewer.getState().walk.player') == player_at_detail and walk.locator('#walk-controls').is_visible(), 'Closing a nearby detail returns to the same player position and roam camera')
+            walk.locator('[data-book="1"]').click(); walk.locator('#read-book').click(); reader_ready(walk, [None, 1])
+            walk.keyboard.press('w'); walk.wait_for_timeout(150)
+            check(walk.evaluate('window.__viewer.getState().walk.player') == player_at_detail and walk.locator('#walk-controls').is_hidden(), 'PDF reading suspends character input and hides the movement HUD')
+            walk.locator('#reader-close').click(); released(walk); walk.locator('#close-detail').click()
+            walk.wait_for_function('document.documentElement.dataset.view === "walk"')
+            check(walk.evaluate('window.__viewer.getState().walk.player') == player_at_detail, 'Reading round-trip resumes roaming without teleporting the player')
+            zone_states = []
+            for zone_index in range(1, len(initial_walk['zones'])):
+                walk.locator('#walk-zone').select_option(str(zone_index))
+                walk.wait_for_function('(index) => window.__viewer.getState().walk.zone.index === index', arg=zone_index)
+                zone_state = walk.evaluate('window.__viewer.getState().walk'); radius = math.hypot(zone_state['player'][0], zone_state['player'][2])
+                angle = math.atan2(zone_state['player'][0], -zone_state['player'][2]); bounds = zone_state['bounds']
+                zone_states.append(zone_state)
+                if zone_state['zone']['id'] == 'archive-4': walk.screenshot(path=str(OUT / 'walk-upper.png'))
+                if zone_state['zone']['id'] == 'observation-ring': walk.screenshot(path=str(OUT / 'walk-observation.png'))
+                check(zone_state['supported'] and abs(zone_state['player'][1] - zone_state['zones'][zone_index]['y']) < 1e-9 and bounds['inner'] <= radius <= bounds['outer'] and (bounds['minAngle'] is None or bounds['minAngle'] <= angle <= bounds['maxAngle']), f"Walkable zone is grounded inside its authored support: {zone_state['zone']['label']}")
+            bridge_index = next(zone['index'] for zone in initial_walk['zones'] if zone['id'] == 'bridge-B')
+            walk.locator('#walk-zone').select_option(str(bridge_index)); bridge_before = walk.evaluate('window.__viewer.getState().walk.player')
+            hold_key(walk, 's', 1200); bridge_after = walk.evaluate('window.__viewer.getState().walk')
+            check(math.dist(bridge_before, bridge_after['player']) > 0.2 and bridge_after['supported'], 'A connecting bridge is a traversable surface, not only a lift destination')
+            walk.locator('#walk-zone').select_option('0'); walk.wait_for_function('window.__viewer.getState().walk.zone.index === 0')
+            check(walk.evaluate('window.__viewer.getState().walk.player') == player_at_detail, 'Returning through the light lift restores the saved position for that area')
+            walk.locator('#world').focus(); walk.keyboard.press('PageUp'); walk.keyboard.press('PageDown')
+            check(walk.evaluate('window.__viewer.getState().walk.zone.index') == 0, 'PageUp and PageDown provide keyboard access to the same area lift')
+            first_character_geometries = walk.evaluate('window.__viewer.getState().geometries')
+            walk.locator('#walk-exit').click(); walk.wait_for_function('!document.documentElement.dataset.walking')
+            check(not walk.evaluate('window.__viewer.getState().walk.active') and walk.locator('#walk-controls').is_hidden(), 'Exit removes player control and restores the previous library view')
+            walk.locator('#view-gallery').click(); walk.locator('#walk').click(); walk.locator('#walk-exit').click(); walk.wait_for_timeout(100)
+            check(walk.evaluate('window.__viewer.getState().geometries') == first_character_geometries, 'Repeated roam entry reuses character geometry instead of allocating another cast')
+            check(walk.locator('html').get_attribute('data-view') == 'gallery', 'Exiting character mode restores the view from which roaming began')
+            walk.locator('#walk').click(); walk.locator('#control').click()
+            moving_npcs_before = walk.evaluate('window.__viewer.getState().walk.npcs'); walk.wait_for_timeout(1400)
+            moving_npcs_after = walk.evaluate('window.__viewer.getState().walk.npcs')
+            check(sum(math.dist(before, after) > 0.2 for before, after in zip(moving_npcs_before, moving_npcs_after)) >= 3, 'Resuming ambient motion makes multiple NPCs choose targets and walk')
+            artifact_centres = [(5.76, 16.21), (-5.44, 16.32), (18.47, 9.13), (-18.47, 9.13), (19.74, -5.91), (-19.74, -5.91)]
+            check(all(inner <= math.hypot(point[0], point[2]) <= outer and all(math.hypot(point[0] - x, point[2] - z) >= 2.42 for x, z in artifact_centres) for point in moving_npcs_after), 'Roaming NPC bodies stay on the floor and outside every artifact pedestal')
+            walk.screenshot(path=str(OUT / 'walk-npcs.png'))
+            walk.locator('#control').click(); parked_npcs = walk.evaluate('window.__viewer.getState().walk.npcs'); walk.wait_for_timeout(300)
+            check(walk.evaluate('window.__viewer.getState().walk.npcs') == parked_npcs, 'Scene pause parks NPC navigation without changing their state')
+            walk.locator('#walk-exit').click()
+            character_observations['desktop'] = {'start': initial_walk, 'near': near_state, 'zones': [{'zone': state['zone'], 'player': state['player'], 'bounds': state['bounds']} for state in zone_states], 'after_roam': moving_npcs_after, 'geometries': first_character_geometries}
+            walk_context.close()
+
             mobile = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=1, is_mobile=True, has_touch=True, reduced_motion='reduce')
             phone = mobile.new_page()
             ready(phone, url)
@@ -382,6 +465,23 @@ try:
             check(phone.locator('#music-play').bounding_box()['height'] >= 44 and phone.locator('#music-mute').bounding_box()['height'] >= 44, 'Mobile music playback controls have 44 CSS pixel touch targets')
             phone.screenshot(path=str(OUT / 'music-mobile.png')); phone.locator('#music-close').tap()
             check(phone.locator('#music-audio').evaluate('(node) => node.paused && !node.getAttribute("src")'), 'Inspecting mobile music controls still does not fetch or play audio')
+            phone.locator('#walk').tap(); phone.wait_for_function('document.documentElement.dataset.walking === "true"')
+            walk_box = phone.locator('#walk-controls').bounding_box()
+            check(walk_box['x'] >= 0 and walk_box['x'] + walk_box['width'] <= 390 and walk_box['y'] >= 0 and walk_box['y'] + walk_box['height'] <= 844, 'Mobile movement HUD fits wholly inside the viewport')
+            check(phone.locator('.walk-pad').is_visible() and phone.locator('.walk-forward').bounding_box()['height'] >= 44 and phone.locator('#walk-exit').bounding_box()['height'] >= 44, 'Mobile roam mode exposes labelled 44 CSS pixel movement and exit controls')
+            mobile_walk_before = phone.evaluate('window.__viewer.getState().walk.player')
+            walk_contact = mobile.new_cdp_session(phone); forward_box = phone.locator('.walk-forward').bounding_box()
+            wx, wy = forward_box['x'] + forward_box['width'] / 2, forward_box['y'] + forward_box['height'] / 2
+            walk_contact.send('Input.dispatchTouchEvent', {'type':'touchStart','touchPoints':[{'x':wx,'y':wy,'id':1,'radiusX':4,'radiusY':4}]})
+            phone.wait_for_timeout(650); walk_contact.send('Input.dispatchTouchEvent', {'type':'touchEnd','touchPoints':[]}); phone.wait_for_timeout(100)
+            mobile_walk_after = phone.evaluate('window.__viewer.getState().walk.player')
+            check(math.dist(mobile_walk_before, mobile_walk_after) > 0.4, 'Native emulated touch can hold a direction to move the player')
+            walk_contact.send('Input.dispatchTouchEvent', {'type':'touchStart','touchPoints':[{'x':wx,'y':wy,'id':1,'radiusX':4,'radiusY':4}]})
+            phone.wait_for_timeout(120); walk_contact.send('Input.dispatchTouchEvent', {'type':'touchCancel','touchPoints':[]})
+            cancelled_walk = phone.evaluate('window.__viewer.getState().walk.player'); phone.wait_for_timeout(250)
+            check(phone.evaluate('window.__viewer.getState().walk.player') == cancelled_walk, 'Touch cancellation clears held movement instead of leaving the character walking')
+            phone.screenshot(path=str(OUT / 'walk-mobile.png')); phone.locator('#walk-exit').tap(); walk_contact.detach()
+            character_observations['mobile'] = {'before': mobile_walk_before, 'after': mobile_walk_after}
             phone.screenshot(path=str(OUT / 'mobile.png'))
             phone.locator('[data-book="0"]').tap()
             phone.wait_for_timeout(250)
@@ -692,6 +792,9 @@ try:
                 sub.on('request',lambda request: subrequests.append(request.url))
                 base = f'http://127.0.0.1:{subserver.server_port}/archive/'
                 ready(sub,base)
+                sub.locator('#walk').click(); sub.wait_for_function('window.__viewer.getState().walk.active')
+                check(sub.locator('html').get_attribute('data-view') == 'walk' and sub.locator('#walk-controls').is_visible(), 'Character roaming works from the configured deployment subpath')
+                sub.screenshot(path=str(OUT/'walk-subpath.png')); sub.locator('#walk-exit').click()
                 check(not any('/music/meditation-' in request for request in subrequests), 'Subpath deployment also leaves both recordings unloaded before intent')
                 sub.locator('[data-music-toggle]').nth(0).click(); sub.locator('#music-play').click()
                 sub.wait_for_selector('#music-panel[data-state="playing"]', timeout=15000)
@@ -753,7 +856,7 @@ try:
             check(not errors, 'No browser or WebGL console errors')
             result = {'status': 'passed', 'checks': len(passed), 'books': count, 'browser': browser.version,
                       'platform': platform.system(), 'passed': passed, 'errors': errors, 'external_requests': external,
-                      'expected_errors': expected_errors, 'pdf_observations': pdf_observations, 'music_observations': music_observations}
+                      'expected_errors': expected_errors, 'pdf_observations': pdf_observations, 'music_observations': music_observations, 'character_observations': character_observations}
             (OUT / 'results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
             print(json.dumps({k: result[k] for k in ['status','checks','books','browser','platform','errors','external_requests','expected_errors']}, ensure_ascii=False))
         finally:

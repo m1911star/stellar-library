@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#060e17" />
-    <meta name="description" content="在群星之间探索一座巨型图书馆。实时 3D、七层环形书廊、全息星核与六件文明典藏。" />
+    <meta name="description" content="在群星之间探索一座巨型图书馆。操纵角色自由漫游，与访客和六件文明典藏相遇，并阅读真实 3D PDF。" />
     <title>星穹档案馆 · The Astral Archive</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%2308121d'/%3E%3Cpath d='M8 12l12 5 12-5v18l-12 5-12-5zM20 17v18M8 12l12-5 12 5' fill='none' stroke='%237bded8' stroke-width='2'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/style.css" />
@@ -23,6 +23,7 @@
       <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 8"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
       <symbol id="i-mouse" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v7"/></symbol>
+      <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="m10 8-2 5 3 2-2 6m5-13 2 5-3 2 2 6m-4-10h2"/></symbol>
     </svg>
     <main id="app">
       <div class="viewport" aria-busy="true">
@@ -73,11 +74,24 @@
       </div>
       <aside class="scene-tools" aria-label="场景设置">
         <span class="tools-label">ATMOSPHERE</span>
+        <button id="walk" class="tool-button" type="button" aria-pressed="false" title="进入或退出角色漫游"><svg><use href="#i-walk"/></svg><span id="walk-label">漫游</span></button>
         <button id="lighting" class="tool-button" type="button" aria-pressed="false" title="切换星夜与暖光照明"><svg><use href="#i-light"/></svg><span>星夜</span></button>
         <button id="control" class="tool-button" type="button" aria-pressed="false" title="暂停或恢复场景动画"><span id="motion-icon" class="pause-icon" aria-hidden="true">Ⅱ</span><span id="motion-label">暂停</span></button>
         <button id="reset" class="tool-button" type="button" title="返回全馆总览"><svg><use href="#i-reset"/></svg><span>归位</span></button>
       </aside>
       <div class="view-caption" aria-live="polite"><span id="view-number">01</span><div><strong id="view-name">全馆总览</strong><small id="view-description">七层回廊，一座文明的记忆宫殿。</small></div></div>
+      <section id="walk-controls" class="walk-controls" aria-label="角色漫游控制" hidden>
+        <div class="walk-copy"><span>EXPLORER / <b id="walk-zone-code">GROUND</b></span><strong>自由漫游 · 6 位访客</strong><small id="walk-status" role="status" aria-live="polite">WASD 或方向键移动，拖动画面环绕。</small></div>
+        <label class="walk-zone" for="walk-zone">光梯<select id="walk-zone"><option value="0">地面中庭</option><option value="1">阅读平台</option><option value="2">书廊 01</option><option value="3">书廊 02</option><option value="4">书廊 03</option><option value="5">书廊 04</option><option value="6">书廊 05</option><option value="7">书廊 06</option><option value="8">书廊 07</option><option value="9">连接桥 A · 04</option><option value="10">连接桥 B · 04</option><option value="11">连接桥 C · 04</option><option value="12">观景环 · 04</option></select></label>
+        <div class="walk-pad" aria-label="触屏移动方向">
+          <button class="walk-forward" type="button" data-walk-control="forward" aria-label="向前移动">↑</button>
+          <button class="walk-left" type="button" data-walk-control="left" aria-label="向左移动">←</button>
+          <button class="walk-back" type="button" data-walk-control="back" aria-label="向后移动">↓</button>
+          <button class="walk-right" type="button" data-walk-control="right" aria-label="向右移动">→</button>
+        </div>
+        <button id="walk-interact" type="button" hidden>E · 查看附近典藏</button>
+        <button id="walk-exit" type="button">退出漫游</button>
+      </section>
       <footer class="bottom-bar">
         <div class="interaction-hint"><svg><use href="#i-mouse"/></svg><span>拖拽环绕 <b>·</b> 滚轮缩放</span></div>
         <nav id="views" class="view-nav" aria-label="探索视角">

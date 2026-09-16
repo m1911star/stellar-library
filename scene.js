@@ -140,8 +140,6 @@ export function createScene({ renderer }) {
   for (let z = 25; z <= 44; z += 3) box(scene, metal, 0, 0.16, z, 6.7, 0.03, 0.06);
   const floorSign = mesh(new THREE.PlaneGeometry(5.2, 0.8), new THREE.MeshBasicMaterial({ map: signTexture('A S T R A L  /  0 7') }), scene, 0, 0.19, 41);
   floorSign.rotation.x = -Math.PI / 2;
-  person(scene, -1.7, 0.13, 33, -0.4); person(scene, -0.7, 0.13, 32.7, 0.3);
-  person(scene, 6.3, 0.13, 23.1, 1.1); person(scene, 28, 0.13, 13, -1.0);
 
   const palette = ['#4c777d', '#738b84', '#a79576', '#476876', '#8e705b', '#5d647e', '#2e5660', '#bcaa8b', '#426861'];
   const sections = ['01   ORIGINS / HUMAN MEMORY', '02   ASTRONOMY / STAR MAPS', '03   BOTANICA / LIFE FORMS', '04   CHRONICLES / CIVILIZATIONS', '05   COSMOLOGY / POSSIBILITIES', '06   POETRY / DISTANT VOICES', '07   THE UNWRITTEN / TOMORROW'];
