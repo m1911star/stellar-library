@@ -1,6 +1,7 @@
 // Original procedural architecture. The library and its technologies are fictional.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeStatic } from './rigs/static-merge.ts';
 
 export const CATALOG = [
   { id: 'A-001', title: '群星航路图谱', english: 'ATLAS OF LOST STARS', category: '星图学 · 探索档案', year: '星历 2186', color: '#8be9df', description: '第一代远航者将陌生的星空逐一命名。那些早已熄灭的星辰，仍在这本图谱中保留着抵达它们的航线。翻开它，就像重新踏上一次没有归期的旅程。' },
@@ -143,16 +144,20 @@ export function createScene({ renderer }) {
 
   const palette = ['#4c777d', '#738b84', '#a79576', '#476876', '#8e705b', '#5d647e', '#2e5660', '#bcaa8b', '#426861'];
   const sections = ['01   ORIGINS / HUMAN MEMORY', '02   ASTRONOMY / STAR MAPS', '03   BOTANICA / LIFE FORMS', '04   CHRONICLES / CIVILIZATIONS', '05   COSMOLOGY / POSSIBILITIES', '06   POETRY / DISTANT VOICES', '07   THE UNWRITTEN / TOMORROW'];
+  // All levels share one instanced draw per material; only the section signs keep a texture per level.
+  const shelfRows = [], wallRows = [], bookRows = [], pageRows = [], accentRows = [], brassRows = [];
+  const signGeometry = new THREE.PlaneGeometry(1, 1);
   for (let level = 0; level < LEVELS; level++) {
-    const group = new THREE.Group(); group.position.y = level * STORY + 0.18; scene.add(group);
-    const shelfRows = [], wallRows = [], bookRows = [], pageRows = [], labelRows = [], accentRows = [], brassRows = [], signRows = [];
+    const levelY = level * STORY + 0.18;
+    const group = new THREE.Group(); group.position.y = levelY; scene.add(group);
+    const signRows = [];
     const slab = mesh(annulus(36.8, 47.0, 0.38, START - 0.04, END + 0.04), deck, group); occluders.push(slab);
     ring(36.84, 0.12, brightLine, group, START - 0.04, END + 0.04);
     ring(46.8, 0.4, ink, group, START - 0.04, END + 0.04);
     for (let bay = 0; bay < BAYS; bay++) {
       const a = START + (END - START) * (bay + 0.5) / BAYS, sin = Math.sin(a), cos = Math.cos(a);
       function put(rows, x, y, z, w, h, d, color) {
-        rows.push([RADIUS * sin + x * cos - z * sin, y, -RADIUS * cos + x * sin + z * cos, w, h, d, -a, color]);
+        rows.push([RADIUS * sin + x * cos - z * sin, levelY + y, -RADIUS * cos + x * sin + z * cos, w, h, d, -a, color]);
       }
       put(wallRows, 0, 3.23, -0.39, 6.22, 6.05, 0.31);
       put(shelfRows, -3.04, 3.13, 0.48, 0.17, 6.3, 2.2);
@@ -171,7 +176,7 @@ export function createScene({ renderer }) {
           const color = palette[(bay + row * 2 + Math.floor(random() * 5)) % palette.length];
           put(bookRows, x + w / 2, base + 0.06 + h / 2, 0.71, w, h, 0.74, color);
           put(pageRows, x + w / 2, base + h + 0.037, 0.665, w * 0.79, 0.013, 0.53);
-          put(labelRows, x + w / 2, base + h * 0.33, 1.086, w * 0.56, 0.027, 0.009);
+          put(brassRows, x + w / 2, base + h * 0.33, 1.086, w * 0.56, 0.027, 0.009);
           bookCount++; x += w + gap;
         }
       }
@@ -188,12 +193,12 @@ export function createScene({ renderer }) {
         person(group, (RADIUS - 4.5) * sin, 0.39, -(RADIUS - 4.5) * cos, -a);
       }
     }
-    batch(group, metal, shelfRows); occluders.push(batch(group, backing, wallRows));
-    batch(group, volumes, bookRows); batch(group, paper, pageRows); batch(group, brass, labelRows);
-    batch(group, brass, brassRows); batch(group, lowGlow, accentRows);
     const signMaterial = new THREE.MeshBasicMaterial({ map: signTexture(sections[level]) });
-    batch(group, signMaterial, signRows, new THREE.PlaneGeometry(1, 1));
+    batch(scene, signMaterial, signRows, signGeometry);
   }
+  batch(scene, metal, shelfRows); occluders.push(batch(scene, backing, wallRows));
+  batch(scene, volumes, bookRows); batch(scene, paper, pageRows);
+  batch(scene, brass, brassRows); batch(scene, lowGlow, accentRows);
 
   // Continuous buttresses, recessed ribs and apertures give the stacked bays a structural order.
   const columns = [], columnTrims = [], footings = [];
@@ -354,8 +359,10 @@ export function createScene({ renderer }) {
     const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; resources.add(texture);
     mesh(new THREE.PlaneGeometry(1.73, 2.51), new THREE.MeshStandardMaterial({ map: texture, roughness: 0.5, metalness: 0.12, emissive: record.color, emissiveIntensity: 0.08 }), root, 0, 0, 0.302);
     const halo = mesh(new THREE.TorusGeometry(1.8, 0.02, 6, 64), trimMaterial, pedestal, 0, 2.22, 0); halo.rotation.x = Math.PI / 2; halo.visible = false;
-    const proxy = mesh(new THREE.BoxGeometry(2.22, 3.08, 0.73), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), root);
+    // The pick proxy is raycast-only; a hidden material skips its draw without leaving the pick list.
+    const proxy = mesh(new THREE.BoxGeometry(2.22, 3.08, 0.73), new THREE.MeshBasicMaterial({ visible: false }), root);
     proxy.userData.artifactIndex = i; pickables.push(proxy);
+    mergeStatic(root, { keep: new Set([proxy]) });
     artifacts.push({ root, halo, trimMaterial, coverTexture: texture, phase: i * 1.2, baseRotation: root.rotation.y });
   });
 
@@ -378,6 +385,10 @@ export function createScene({ renderer }) {
     fragmentShader: `varying vec3 vNormal;varying vec3 vLocal;void main(){float sun=max(0.0,dot(normalize(vNormal),normalize(vec3(-1.0,0.6,0.4))));float band=0.96+0.04*sin(vLocal.y*0.65);vec3 c=mix(vec3(0.014,0.03,0.05),vec3(0.18,0.3,0.37),pow(sun,1.9))*band;gl_FragColor=vec4(c,1.0);}`,
   });
   mesh(new THREE.SphereGeometry(33, 48, 32), planetMaterial, scene, 150, 100, -250);
+
+  // Hundreds of static trims, rails and inlays become one draw per material. Animated, pickable
+  // and selection-toggled parts stay live; artifact roots already merged their own rigid parts.
+  mergeStatic(scene, { occluders, keep: new Set([geodesic, corePoints, dustCloud, ...rings, ...artifacts.flatMap(artifact => [artifact.root, artifact.halo])]) });
 
   function setWarm(warm) {
     key.color.set(warm ? '#ffe3b6' : '#c5dbed'); key.intensity = warm ? 3.7 : 2.9;

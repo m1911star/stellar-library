@@ -6,11 +6,14 @@ type Zone = {
   start: THREE.Vector2; heading: number; minAngle?: number; maxAngle?: number; artifacts?: boolean;
   bridge?: { angle: number; minAlong: number; maxAlong: number; halfWidth: number };
 };
+type Body = { mesh: THREE.InstancedMesh; used: number; playerStart: number };
+type Part = { node: THREE.Object3D; body: Body; index: number };
 type Actor = {
   root: THREE.Group;
   position: THREE.Vector2;
   arms: [THREE.Group, THREE.Group];
   legs: [THREE.Group, THREE.Group];
+  parts: Part[];
   heading: number;
   phase: number;
   zone: Zone;
@@ -49,6 +52,11 @@ const zones: Zone[] = [
 
 /** One player and six ambient visitors, with kinematic support on authored walkable surfaces. */
 export function createCharacters({ scene, artifactPositions }: { scene: THREE.Scene; artifactPositions: Point[] }) {
+  const npcStarts: Point[] = [
+    { x: -5, z: 21 }, { x: 7, z: 22 }, { x: -24, z: 16 },
+    { x: 25, z: 12 }, { x: -20, z: -18 }, { x: 12, z: -27 },
+  ];
+  const actorCount = npcStarts.length + 1;
   const box = new THREE.BoxGeometry(1, 1, 1);
   const head = new THREE.SphereGeometry(0.21, 10, 7);
   const torso = new THREE.CylinderGeometry(0.22, 0.30, 0.70, 7);
@@ -56,35 +64,56 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
   const skin = new THREE.MeshStandardMaterial({ color: '#b89278', roughness: 0.75 });
   const dark = new THREE.MeshStandardMaterial({ color: '#14232b', roughness: 0.58, metalness: 0.22 });
   const glow = new THREE.MeshStandardMaterial({ color: '#a4f3e5', emissive: '#55cec5', emissiveIntensity: 2.4, roughness: 0.35 });
+  // Per-actor suit and accent colours ride on instanceColor, so the whole cast shares a few draws.
+  const suit = new THREE.MeshStandardMaterial({ color: 'white', roughness: 0.56, metalness: 0.18 });
+  const trim = new THREE.MeshStandardMaterial({ color: 'white', emissive: 'white', emissiveIntensity: 0.35, roughness: 0.42 });
+  trim.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor;');
+  };
+  trim.customProgramCacheKey = () => 'character-trim-instance-emissive';
   const obstacles = artifactPositions.map(point => ({ ...point, radius: ARTIFACT_RADIUS }));
-  const temp = new THREE.Vector2();
+  const temp = new THREE.Vector2(), tint = new THREE.Color();
+
+  function body(geometry: THREE.BufferGeometry, material: THREE.Material, perActor: number): Body {
+    const mesh = new THREE.InstancedMesh(geometry, material, perActor * actorCount);
+    mesh.name = 'character-bodies'; mesh.frustumCulled = false; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(mesh); return { mesh, used: 0, playerStart: perActor * npcStarts.length };
+  }
+  const bodies = {
+    torso: body(torso, suit, 1), head: body(head, skin, 1), dark: body(box, dark, 3), suit: body(box, suit, 2), trim: body(box, trim, 3),
+  };
 
   function addMesh(parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, position: [number, number, number], scale: [number, number, number] = [1, 1, 1]) {
     const object = new THREE.Mesh(geometry, material);
     object.position.set(...position); object.scale.set(...scale); parent.add(object); return object;
   }
+  function addPart(parts: Part[], parent: THREE.Object3D, target: Body, position: [number, number, number], scale: [number, number, number] = [1, 1, 1], color?: string) {
+    const node = new THREE.Object3D(); node.position.set(...position); node.scale.set(...scale); parent.add(node);
+    const index = target.used++;
+    if (color) target.mesh.setColorAt(index, tint.set(color));
+    parts.push({ node, body: target, index });
+  }
 
   function makeActor(color: string, accent: string, zone: Zone, isPlayer = false): Actor {
     const root = new THREE.Group(); root.name = isPlayer ? 'player-character' : 'roaming-visitor'; scene.add(root);
-    const suit = new THREE.MeshStandardMaterial({ color, roughness: 0.56, metalness: 0.18 });
-    const trim = new THREE.MeshStandardMaterial({ color: accent, emissive: accent, emissiveIntensity: 0.35, roughness: 0.42 });
-    addMesh(root, torso, suit, [0, 1.08, 0]);
-    addMesh(root, head, skin, [0, 1.62, 0]);
-    addMesh(root, box, dark, [0, 1.62, 0.19], [0.24, 0.075, 0.035]);
-    addMesh(root, box, trim, [0, 1.19, 0.24], [0.25, 0.055, 0.035]);
+    const parts: Part[] = [];
+    addPart(parts, root, bodies.torso, [0, 1.08, 0], undefined, color);
+    addPart(parts, root, bodies.head, [0, 1.62, 0]);
+    addPart(parts, root, bodies.dark, [0, 1.62, 0.19], [0.24, 0.075, 0.035]);
+    addPart(parts, root, bodies.trim, [0, 1.19, 0.24], [0.25, 0.055, 0.035], accent);
     const arms: THREE.Group[] = [], legs: THREE.Group[] = [];
     for (const side of [-1, 1]) {
       const arm = new THREE.Group(); arm.position.set(side * 0.29, 1.31, 0); root.add(arm);
-      addMesh(arm, box, suit, [0, -0.27, 0], [0.13, 0.54, 0.15]); arms.push(arm);
+      addPart(parts, arm, bodies.suit, [0, -0.27, 0], [0.13, 0.54, 0.15], color); arms.push(arm);
       const leg = new THREE.Group(); leg.position.set(side * 0.14, 0.76, 0); root.add(leg);
-      addMesh(leg, box, dark, [0, -0.31, 0], [0.16, 0.62, 0.19]);
-      addMesh(leg, box, trim, [0, -0.64, 0.07], [0.19, 0.10, 0.31]); legs.push(leg);
+      addPart(parts, leg, bodies.dark, [0, -0.31, 0], [0.16, 0.62, 0.19]);
+      addPart(parts, leg, bodies.trim, [0, -0.64, 0.07], [0.19, 0.10, 0.31], accent); legs.push(leg);
     }
     if (isPlayer) {
       const marker = addMesh(root, ring, glow, [0, 0.035, 0]); marker.rotation.x = Math.PI / 2;
       addMesh(root, box, glow, [0, 1.92, 0], [0.055, 0.18, 0.055]);
     }
-    return { root, position: zone.start.clone(), arms: arms as Actor['arms'], legs: legs as Actor['legs'], heading: zone.heading, phase: 0, zone };
+    return { root, position: zone.start.clone(), arms: arms as Actor['arms'], legs: legs as Actor['legs'], parts, heading: zone.heading, phase: 0, zone };
   }
 
   function polarAngle(point: THREE.Vector2) { return Math.atan2(point.x, -point.y); }
@@ -137,6 +166,9 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
     actor.legs[0].rotation.x = swing; actor.legs[1].rotation.x = -swing;
     actor.arms[0].rotation.x = -swing * 0.72; actor.arms[1].rotation.x = swing * 0.72;
     actor.root.position.set(actor.position.x, actor.zone.y + Math.abs(Math.sin(actor.phase)) * 0.025 * amount, actor.position.y);
+    // Every pose change ends here, so this is where the rig is copied into the shared instances.
+    actor.root.updateMatrixWorld(true);
+    for (const { node, body, index } of actor.parts) { body.mesh.setMatrixAt(index, node.matrixWorld); body.mesh.instanceMatrix.needsUpdate = true; }
   }
 
   function face(actor: Actor, x: number, z: number) {
@@ -149,15 +181,7 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
     return Math.hypot(actor.position.x - beforeX, actor.position.y - beforeZ);
   }
 
-  let zoneIndex = 0;
-  const player = makeActor('#477d82', '#89e8dd', groundZone, true);
-  player.root.rotation.y = player.heading; player.root.visible = false; animate(player, 0, 0);
-  const savedPositions = new Map<number, THREE.Vector2>([[0, player.position.clone()]]);
-
-  const npcStarts: Point[] = [
-    { x: -5, z: 21 }, { x: 7, z: 22 }, { x: -24, z: 16 },
-    { x: 25, z: 12 }, { x: -20, z: -18 }, { x: 12, z: -27 },
-  ];
+  // Visitors take the first instance slots; the player's slots come last so hiding it only trims counts.
   const colors = ['#6f788f', '#806b67', '#587982', '#7d755c', '#596d62', '#745d78'];
   const accents = ['#9fcfe2', '#e5a98a', '#88dfd2', '#e5c784', '#9ed3aa', '#c0ace8'];
   const npcs = npcStarts.map((start, index) => {
@@ -165,6 +189,15 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
     actor.position.set(start.x, start.z); actor.heading = index * 0.9; actor.root.rotation.y = actor.heading; actor.speed = 1.05 + index * 0.08;
     actor.wait = index * 0.18; actor.blocked = 0; animate(actor, 0, 0); return actor;
   });
+
+  let zoneIndex = 0;
+  const player = makeActor('#477d82', '#89e8dd', groundZone, true);
+  function setPlayerVisible(visible: boolean) {
+    player.root.visible = visible;
+    for (const { mesh, playerStart } of Object.values(bodies)) mesh.count = visible ? mesh.instanceMatrix.count : playerStart;
+  }
+  player.root.rotation.y = player.heading; setPlayerVisible(false); animate(player, 0, 0);
+  const savedPositions = new Map<number, THREE.Vector2>([[0, player.position.clone()]]);
   let seed = 7319;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
 
@@ -233,7 +266,7 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
   }
 
   return {
-    setPlayerActive(active: boolean) { player.root.visible = active; animate(player, 0, 0); },
+    setPlayerActive(active: boolean) { setPlayerVisible(active); animate(player, 0, 0); },
     setZone,
     updatePlayer,
     updateNpcs,

@@ -22,7 +22,19 @@ passed, errors, external, requests, expected_errors = [], [], [], [], []
 pdf_observations = {}
 music_observations = {}
 character_observations = {}
+render_observations = {}
 watched_pages = []
+# Test-page instrumentation only: counts every WebGL draw the page issues (scene plus post-processing).
+DRAW_COUNTER = '''(() => {
+  const counter = window.__testDrawCalls = { count: 0 };
+  for (const Context of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+      const original = Context.prototype[name];
+      if (original) Context.prototype[name] = function (...args) { counter.count++; return original.apply(this, args); };
+    }
+  }
+})();'''
+MAX_DRAWS_PER_FRAME = 140
 
 
 def check(condition, description):
@@ -111,6 +123,7 @@ try:
         browser = driver.chromium.launch(headless=True, args=args)
         try:
             context = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=1, reduced_motion='reduce')
+            context.add_init_script(DRAW_COUNTER)
             page = context.new_page()
             ready(page, url)
             check(page.locator('#error').is_hidden(), 'No startup error')
@@ -134,6 +147,16 @@ try:
                 check(page.locator(f'#view-{name}').get_attribute('aria-pressed') == 'true', f'{name} view has a truthful active state')
                 page.screenshot(path=str(OUT / f'{name}.png'))
 
+            # Static trims, rails and characters are batched; a regression to one draw per decoration shows up here.
+            for name in ('overview', 'atrium', 'gallery', 'zenith'):
+                page.evaluate('(name) => window.__viewer.setView(name)', name); page.wait_for_timeout(250)
+                draws_before, frames_before = page.evaluate('[window.__testDrawCalls.count, window.__viewer.getState().frames]')
+                page.evaluate('(name) => window.__viewer.setView(name)', name); page.wait_for_timeout(250)
+                draws_after, frames_after = page.evaluate('[window.__testDrawCalls.count, window.__viewer.getState().frames]')
+                frames = frames_after - frames_before
+                render_observations[name] = round((draws_after - draws_before) / max(1, frames), 1)
+                check(frames > 0 and render_observations[name] <= MAX_DRAWS_PER_FRAME, f'{name}: a full library frame stays within {MAX_DRAWS_PER_FRAME} WebGL draw calls')
+            page.evaluate('window.__viewer.setView("overview")'); page.wait_for_timeout(250)
             canvas = page.locator('#world')
             # Locator screenshots include overlapping HTML; normalize hover before image comparisons.
             page.mouse.move(8, 82)
@@ -856,7 +879,7 @@ try:
             check(not errors, 'No browser or WebGL console errors')
             result = {'status': 'passed', 'checks': len(passed), 'books': count, 'browser': browser.version,
                       'platform': platform.system(), 'passed': passed, 'errors': errors, 'external_requests': external,
-                      'expected_errors': expected_errors, 'pdf_observations': pdf_observations, 'music_observations': music_observations, 'character_observations': character_observations}
+                      'expected_errors': expected_errors, 'pdf_observations': pdf_observations, 'music_observations': music_observations, 'character_observations': character_observations, 'render_observations': render_observations}
             (OUT / 'results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
             print(json.dumps({k: result[k] for k in ['status','checks','books','browser','platform','errors','external_requests','expected_errors']}, ensure_ascii=False))
         finally:
