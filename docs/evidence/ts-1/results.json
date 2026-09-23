@@ -1,0 +1,1173 @@
+{
+  "status": "passed",
+  "checks": 315,
+  "books": 20881,
+  "browser": "148.0.7778.96",
+  "platform": "Darwin",
+  "passed": [
+    "No startup error",
+    "Library does not preload PDF content or worker",
+    "More than 20,000 actual instanced books",
+    "Six accessible catalogue controls",
+    "Reduced motion starts paused",
+    "Desktop sidebar sections do not overlap",
+    "Catalogue stays above view navigation",
+    "All six catalogue entries are visible on desktop",
+    "atrium camera button changes the view",
+    "atrium view has a truthful active state",
+    "gallery camera button changes the view",
+    "gallery view has a truthful active state",
+    "zenith camera button changes the view",
+    "zenith view has a truthful active state",
+    "overview camera button changes the view",
+    "overview view has a truthful active state",
+    "overview: a full library frame stays within 140 WebGL draw calls",
+    "atrium: a full library frame stays within 140 WebGL draw calls",
+    "gallery: a full library frame stays within 140 WebGL draw calls",
+    "zenith: a full library frame stays within 140 WebGL draw calls",
+    "Paused canvas remains pixel-identical",
+    "Lighting control visibly changes rendered receivers",
+    "Lighting preserves pause state",
+    "Lighting preserves camera mode",
+    "Night lighting restores the previous frame exactly",
+    "Resume advances actual scene animation",
+    "Pause stops animation again",
+    "Catalogue item 1 opens its detail",
+    "Catalogue item 1 selects its stable scene ID",
+    "Catalogue item 2 opens its detail",
+    "Catalogue item 2 selects its stable scene ID",
+    "Catalogue item 3 opens its detail",
+    "Catalogue item 3 selects its stable scene ID",
+    "Catalogue item 4 opens its detail",
+    "Catalogue item 4 selects its stable scene ID",
+    "Catalogue item 5 opens its detail",
+    "Catalogue item 5 selects its stable scene ID",
+    "Catalogue item 6 opens its detail",
+    "Catalogue item 6 selects its stable scene ID",
+    "Next artifact wraps from six to one",
+    "Escape closes the non-modal detail",
+    "Raycasting a physical book opens the same catalogue record",
+    "Changing view closes the artifact detail",
+    "Closing a detail does not overwrite the new view caption",
+    "Pointer dragging rotates the camera",
+    "Dragging does not accidentally select a book",
+    "Wheel zoom changes framing",
+    "Keyboard view shortcut works",
+    "Keyboard home restores overview",
+    "Sidebar can be collapsed without leaving invisible focus targets",
+    "Collapsed sidebar has a truthful toggle and gives its space back to the scene",
+    "Keyboard can expand the information sidebar again",
+    "Sidebar controls preserve camera mode and pause preference",
+    "Fullscreen opens with a matching accessible label",
+    "Entering fullscreen automatically collapses the information sidebar",
+    "Sidebar can still be expanded manually while fullscreen",
+    "Leaving fullscreen restores the prior expanded sidebar preference",
+    "Leaving fullscreen also restores a previously collapsed sidebar instead of forcing it open",
+    "Compact desktop sidebar has no overlap",
+    "All six entries fit the compact desktop sidebar",
+    "Unbound artifact has an honest no-content state",
+    "Bound artifact names the actual independent PDF",
+    "Reader shows actual PDF title",
+    "Page total comes from the actual ten-page PDF",
+    "PDF raster canvas is off-DOM; display uses existing 3D canvas",
+    "Original link uses the same local PDF file",
+    "Reader preserves translation and illustration credits",
+    "First spread cannot go backward",
+    "Reduced-motion goes directly to the correct leaf state without running the flip",
+    "Buttons and reading-area arrow keys advance and reverse actual PDF spreads",
+    "Even PDF ends with a blank right leaf and disabled next button",
+    "Invalid jump '0' leaves the actual page unchanged",
+    "Invalid jump '11' leaves the actual page unchanged",
+    "Invalid jump '1.5' leaves the actual page unchanged",
+    "Invalid jump '' leaves the actual page unchanged",
+    "Arrow keys in a form field do not turn the book",
+    "Changing layout preserves the exact page anchor",
+    "Zoom requests a sharper raster rather than only magnifying old pixels",
+    "Zoom position controls expose content outside the cropped view",
+    "Static reading stops drawing once neighbouring pages are ready",
+    "Zoom replacements plus prefetched pages obey both cache limits",
+    "Closing disposes all reader textures and pending tasks",
+    "Closing returns focus to the explicit trigger",
+    "Reading preserves the environment pause preference",
+    "Music starts silent with one unloaded native Audio instance",
+    "Opening the archive does not preload audio or music metadata",
+    "The labelled soundscape button exposes its controls without playing",
+    "Opening music controls never forces autoplay",
+    "Music controls expose the local recording rights record",
+    "A direct user action starts the real first piano recording",
+    "Playing audio exposes a concrete local source",
+    "The first player source is the audited local MP3",
+    "Pause stops playback and has a truthful pressed state",
+    "Volume and mute controls change the native audio state",
+    "Changing tracks reuses the single Audio instance and updates the visible title",
+    "Opening the PDF does not pause or replace user-started background music",
+    "Reading mode keeps the background-music controls reachable",
+    "Closing the reader leaves the independent music session playing",
+    "A controlled hidden-page event pauses music instead of playing unheard",
+    "Visibility restoration resumes only the track that was previously playing",
+    "Ending the last track advances to the first track in the declared two-item loop",
+    "Visibility restoration does not restart music that the user had paused",
+    "Mute and volume preferences persist without resuming audio after reload",
+    "Reload restores preferences but does not silently reload a recording",
+    "The application makes no automatic media play attempt",
+    "A browser play rejection produces actionable feedback without retry loops",
+    "A rejected audio play promise does not prevent PDF reading",
+    "Missing audio has explicit isolated feedback and no global application error",
+    "The same music control retries successfully after a loading failure",
+    "One opt-in player and six roaming NPCs are created without forcing character mode",
+    "Every NPC starts on the declared ground-floor walkable annulus",
+    "Reduced-motion pause keeps ambient NPCs stationary",
+    "The roam control exposes a truthful player and accessible movement HUD",
+    "Character mode uses the existing bounded OrbitControls camera as a third-person rig",
+    "Holding outward movement stops the whole character at the visible outer walkway clearance",
+    "Visible character facing aligns with actual travel instead of sliding or walking backward",
+    "Approaching a physical pedestal reveals the nearby catalogue interaction",
+    "Keyboard interaction opens the stable catalogue ID nearest to the player",
+    "Closing a nearby detail returns to the same player position and roam camera",
+    "PDF reading suspends character input and hides the movement HUD",
+    "Reading round-trip resumes roaming without teleporting the player",
+    "Walkable zone is grounded inside its authored support: 阅读平台",
+    "Walkable zone is grounded inside its authored support: 书廊 01",
+    "Walkable zone is grounded inside its authored support: 书廊 02",
+    "Walkable zone is grounded inside its authored support: 书廊 03",
+    "Walkable zone is grounded inside its authored support: 书廊 04",
+    "Walkable zone is grounded inside its authored support: 书廊 05",
+    "Walkable zone is grounded inside its authored support: 书廊 06",
+    "Walkable zone is grounded inside its authored support: 书廊 07",
+    "Walkable zone is grounded inside its authored support: 连接桥 A · 04",
+    "Walkable zone is grounded inside its authored support: 连接桥 B · 04",
+    "Walkable zone is grounded inside its authored support: 连接桥 C · 04",
+    "Walkable zone is grounded inside its authored support: 观景环 · 04",
+    "A connecting bridge is a traversable surface, not only a lift destination",
+    "Returning through the light lift restores the saved position for that area",
+    "PageUp and PageDown provide keyboard access to the same area lift",
+    "Exit removes player control and restores the previous library view",
+    "Repeated roam entry reuses character geometry instead of allocating another cast",
+    "Exiting character mode restores the view from which roaming began",
+    "Resuming ambient motion makes multiple NPCs choose targets and walk",
+    "Roaming NPC bodies stay on the floor and outside every artifact pedestal",
+    "Scene pause parks NPC navigation without changing their state",
+    "Mobile has no horizontal overflow",
+    "Mobile music controls fit wholly inside the viewport",
+    "Mobile music playback controls have 44 CSS pixel touch targets",
+    "Inspecting mobile music controls still does not fetch or play audio",
+    "Mobile movement HUD fits wholly inside the viewport",
+    "Mobile roam mode exposes labelled 44 CSS pixel movement and exit controls",
+    "Native emulated touch can hold a direction to move the player",
+    "Touch cancellation clears held movement instead of leaving the character walking",
+    "Touch opens mobile artifact detail",
+    "Mobile intro does not obscure a selected book",
+    "Mobile detail fits within the viewport",
+    "Touch navigation remains usable after closing detail",
+    "Mobile read button does not oscillate under a hover left by the catalogue click",
+    "Narrow viewport automatically uses one PDF page",
+    "Reduced-motion touch drag waits for release before committing",
+    "Reduced-motion touch can complete a forward/back reading flow",
+    "Automatic responsive spread preserves the selected page",
+    "Normal-motion scene starts with its existing animation preference",
+    "overview: reading owns input instead of OrbitControls",
+    "overview: close restores the exact pre-reading camera/target/projection",
+    "overview: lighting and pause preferences survive reading",
+    "overview: renderer texture count returns to the library baseline",
+    "atrium: reading owns input instead of OrbitControls",
+    "atrium: close restores the exact pre-reading camera/target/projection",
+    "atrium: lighting and pause preferences survive reading",
+    "atrium: renderer texture count returns to the library baseline",
+    "gallery: reading owns input instead of OrbitControls",
+    "gallery: close restores the exact pre-reading camera/target/projection",
+    "gallery: lighting and pause preferences survive reading",
+    "gallery: renderer texture count returns to the library baseline",
+    "zenith: reading owns input instead of OrbitControls",
+    "zenith: close restores the exact pre-reading camera/target/projection",
+    "zenith: lighting and pause preferences survive reading",
+    "zenith: renderer texture count returns to the library baseline",
+    "A normal flip keeps the old authoritative page until its terminal frame",
+    "Forward sheet uses old right PDF page 7 and new left PDF page 8",
+    "Flip locks repeat turns but never locks close",
+    "Turning the front of the sheet keeps the reading camera completely fixed",
+    "The back half of a turn does not pull the book away from the reader either",
+    "The completed flip commits exactly one target spread despite repeated clicks",
+    "Backward motion uses the same physical sheet with the correct reversed roles",
+    "A forward/back cycle restores the exact static page pixels (no mirrored or mismatched terminal texture)",
+    "Focused single-page turn has current and next PDF on its two sides",
+    "Closing during normal motion cannot later reopen or overwrite a new artifact",
+    "Explicit new view wins over the reading snapshot even during a flip",
+    "New view control keeps its truthful pressed state",
+    "Reading parks the shared scheduler without overwriting a playing environment preference",
+    "An active turn wakes the parked shared loop",
+    "Closing resumes background motion when that was the user preference",
+    "Opening can reverse into close without losing the saved camera",
+    "Holding a curved page does not prematurely commit the next page",
+    "Mouse-held page curvature never retreats or reframes the camera",
+    "A held, unmoving drag does not spin the render loop",
+    "Dragging back to the start cancels to pixel-identical content",
+    "Mouse release beyond the threshold commits one forward spread",
+    "Dragging in the opposite direction turns backward correctly",
+    "Pointer cancellation settles back without changing or mirroring the current page",
+    "A simulated window blur clears held pointer state",
+    "A viewport change cancels a held drag and keeps the reading anchor",
+    "A new view interrupts the closing transition without a late camera or opacity write",
+    "Native emulated touch drag commits the next single page",
+    "Native touchCancel returns to the same actual PDF page",
+    "A second finger cancels the page drag instead of fighting OrbitControls",
+    "Dragging while zoomed pans the PDF instead of accidentally turning or orbiting",
+    "390x844: reader has no horizontal document overflow",
+    "390x844: primary touch controls are at least 44 CSS pixels high",
+    "320x568: reader has no horizontal document overflow",
+    "320x568: primary touch controls are at least 44 CSS pixels high",
+    "844x390: reader has no horizontal document overflow",
+    "844x390: primary touch controls are at least 44 CSS pixels high",
+    "single: total is read from fixture bytes",
+    "single: no duplicate end spread",
+    "single: single-page traversal includes every page exactly once",
+    "single: closing releases texture slots, pixels, queue and active raster",
+    "odd: total is read from fixture bytes",
+    "odd: no duplicate end spread",
+    "odd: single-page traversal includes every page exactly once",
+    "odd: closing releases texture slots, pixels, queue and active raster",
+    "even: total is read from fixture bytes",
+    "even: no duplicate end spread",
+    "even: single-page traversal includes every page exactly once",
+    "even: closing releases texture slots, pixels, queue and active raster",
+    "rotated: total is read from fixture bytes",
+    "90-degree PDF rotation produces landscape dimensions without stretching the portrait neighbour",
+    "rotated: closing releases texture slots, pixels, queue and active raster",
+    "long: total is read from fixture bytes",
+    "Long PDF is not rasterized in full on open",
+    "Traversing all 121 pages keeps a six-slot/48 MiB cache and one active raster",
+    "long: closing releases texture slots, pixels, queue and active raster",
+    "missing: explicit PDF failure feedback",
+    "missing: error leaves close and original entry available",
+    "missing: retry recovers with the actual original PDF",
+    "missing: closing during a requested page cancels cleanly",
+    "damaged: explicit PDF failure feedback",
+    "damaged: error leaves close and original entry available",
+    "damaged: retry recovers with the actual original PDF",
+    "damaged: closing during a requested page cancels cleanly",
+    "password: explicit PDF failure feedback",
+    "password: error leaves close and original entry available",
+    "password: retry recovers with the actual original PDF",
+    "password: closing during a requested page cancels cleanly",
+    "oversized: explicit PDF failure feedback",
+    "oversized: error leaves close and original entry available",
+    "oversized: retry recovers with the actual original PDF",
+    "oversized: closing during a requested page cancels cleanly",
+    "Late old document cannot overwrite the replacement session",
+    "Initial application resource timing contains no reader, document or PDF worker",
+    "Session 1: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 2: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 3: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 4: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 5: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 6: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 7: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 8: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 9: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 10: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 11: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Session 12: exactly one real PDF worker",
+    "The real PDF Web Worker terminates after cleanup",
+    "Twelve mixed open/turn/zoom/close sessions do not accumulate textures, workers or page buffers",
+    "The reusable reading mesh does not accumulate geometries across sessions",
+    "A controlled hidden-page event parks the shared scene scheduler",
+    "Visibility restoration resumes a previously playing scene",
+    "A hidden reading page does not advance its turn animation",
+    "Reading remains usable after native Chromium freeze/active lifecycle transitions",
+    "The real PDF Web Worker terminates after cleanup",
+    "Character roaming works from the configured deployment subpath",
+    "Subpath deployment also leaves both recordings unloaded before intent",
+    "Music playback resolves under the configured deployment base",
+    "The recording rights link also remains inside the deployment base",
+    "Subpath original link resolves within the deployed base",
+    "The deployed original PDF is byte-identical to the licensed source version",
+    "The PDF renderer actually fetches its standard font from the deployed subpath",
+    "The real module worker also loads under the deployment base",
+    "Subpath serves exact local resource bytes: pdfjs/cmaps/UniGB-UTF16-H.bcmap",
+    "Subpath serves exact local resource bytes: pdfjs/standard_fonts/LiberationSans-Regular.ttf",
+    "Subpath serves exact local resource bytes: pdfjs/standard_fonts/LICENSE_LIBERATION",
+    "Subpath serves exact local resource bytes: pdfjs/wasm/openjpeg.wasm",
+    "Subpath serves exact local resource bytes: vendor/README.md",
+    "Subpath serves exact local resource bytes: vendor/quickjs-LICENSE.txt",
+    "Subpath serves exact local resource bytes: vendor/pdfjs-quickjs-LICENSE.txt",
+    "Subpath serves exact local resource bytes: vendor/liberation-fonts-1.07.4-source.tar.gz",
+    "Subpath serves exact local resource bytes: vendor/pdfjs-liberation-ttx-source.tar.gz",
+    "Subpath serves exact local resource bytes: music/meditation-01.mp3",
+    "Subpath serves exact local resource bytes: music/meditation-02.mp3",
+    "Subpath serves exact local resource bytes: music/RIGHTS.md",
+    "Subpath serves exact local resource bytes: music/CC-BY-4.0.txt",
+    "Subpath serves exact local resource bytes: music/source-evidence.json",
+    "Subpath page never falls back to root-relative assets or an external CDN",
+    "The real PDF Web Worker terminates after cleanup",
+    "Upstream GPL font source archive matches the recorded official release",
+    "Editable source for the actual bundled font variant matches its recorded version",
+    "The font-source manifest corresponds to every deployed Liberation Sans variant",
+    "Licensed recording bytes match the audited source: meditation-01.mp3",
+    "Creator and ISRC evidence remain attached to: meditation-01.mp3",
+    "Licensed recording bytes match the audited source: meditation-02.mp3",
+    "Creator and ISRC evidence remain attached to: meditation-02.mp3",
+    "The local CC BY 4.0 legal code matches the recorded canonical download",
+    "Music rights record distinguishes the work, recording, license, credit and unchanged bytes",
+    "No remote runtime fonts, textures, models, audio, or API requests",
+    "No browser or WebGL console errors"
+  ],
+  "errors": [],
+  "external_requests": [],
+  "expected_errors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "pdf_observations": {
+    "real": {
+      "textureCount": 6,
+      "textureBytes": 21860352,
+      "activeRenders": 0,
+      "pendingTasks": 0,
+      "peakBytes": 21860352,
+      "peakPages": 6,
+      "rendered": 14
+    },
+    "restoration": [
+      {
+        "view": "overview",
+        "textures_before": 32,
+        "textures_after": 32
+      },
+      {
+        "view": "atrium",
+        "textures_before": 32,
+        "textures_after": 32
+      },
+      {
+        "view": "gallery",
+        "textures_before": 32,
+        "textures_after": 32
+      },
+      {
+        "view": "zenith",
+        "textures_before": 32,
+        "textures_after": 32
+      }
+    ],
+    "long": {
+      "textureCount": 6,
+      "textureBytes": 8798208,
+      "activeRenders": 0,
+      "pendingTasks": 0,
+      "peakBytes": 8798208,
+      "peakPages": 6,
+      "rendered": 121
+    },
+    "sessions": [
+      {
+        "open_ms": 847.7,
+        "turn_ms": 843.7,
+        "peak_pages": 6,
+        "peak_bytes": 10930176,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 824.6,
+        "turn_ms": 833.0,
+        "peak_pages": 6,
+        "peak_bytes": 21860352,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 834.9,
+        "turn_ms": 835.8,
+        "peak_pages": 6,
+        "peak_bytes": 10930176,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 830.5,
+        "turn_ms": 830.5,
+        "peak_pages": 6,
+        "peak_bytes": 21860352,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 817.1,
+        "turn_ms": 826.7,
+        "peak_pages": 6,
+        "peak_bytes": 10930176,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 824.5,
+        "turn_ms": 833.9,
+        "peak_pages": 6,
+        "peak_bytes": 21860352,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 828.7,
+        "turn_ms": 833.5,
+        "peak_pages": 6,
+        "peak_bytes": 10930176,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 830.7,
+        "turn_ms": 827.0,
+        "peak_pages": 6,
+        "peak_bytes": 21860352,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 827.9,
+        "turn_ms": 825.3,
+        "peak_pages": 6,
+        "peak_bytes": 10930176,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 830.9,
+        "turn_ms": 827.3,
+        "peak_pages": 6,
+        "peak_bytes": 21860352,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 820.2,
+        "turn_ms": 819.4,
+        "peak_pages": 6,
+        "peak_bytes": 10930176,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      },
+      {
+        "open_ms": 822.9,
+        "turn_ms": 828.4,
+        "peak_pages": 6,
+        "peak_bytes": 21860352,
+        "closed_textures": 32,
+        "closed_geometries": 81,
+        "closed_workers": 0
+      }
+    ],
+    "timing": {
+      "cold_open_ms": 847.7,
+      "warm_open_median_ms": 827.9,
+      "turn_median_ms": 829.45,
+      "includes": "Playwright input/waits and normal opening/turn animation, local HTTP, not a device benchmark",
+      "initial_resources": [
+        {
+          "name": "/assets/index-BSYG1x0r.css",
+          "bytes": 27846,
+          "ms": 1.5
+        },
+        {
+          "name": "/assets/index-BxqwL9cT.js",
+          "bytes": 694951,
+          "ms": 2.0999999940395355
+        }
+      ]
+    },
+    "subpath": {
+      "base": "/archive/",
+      "assets": [
+        {
+          "path": "pdfjs/cmaps/UniGB-UTF16-H.bcmap",
+          "bytes": 44086
+        },
+        {
+          "path": "pdfjs/standard_fonts/LiberationSans-Regular.ttf",
+          "bytes": 139512
+        },
+        {
+          "path": "pdfjs/standard_fonts/LICENSE_LIBERATION",
+          "bytes": 22154
+        },
+        {
+          "path": "pdfjs/wasm/openjpeg.wasm",
+          "bytes": 252032
+        },
+        {
+          "path": "vendor/README.md",
+          "bytes": 4616
+        },
+        {
+          "path": "vendor/quickjs-LICENSE.txt",
+          "bytes": 1130
+        },
+        {
+          "path": "vendor/pdfjs-quickjs-LICENSE.txt",
+          "bytes": 1075
+        },
+        {
+          "path": "vendor/liberation-fonts-1.07.4-source.tar.gz",
+          "bytes": 2937949
+        },
+        {
+          "path": "vendor/pdfjs-liberation-ttx-source.tar.gz",
+          "bytes": 820220
+        },
+        {
+          "path": "music/meditation-01.mp3",
+          "bytes": 7042622
+        },
+        {
+          "path": "music/meditation-02.mp3",
+          "bytes": 8261798
+        },
+        {
+          "path": "music/RIGHTS.md",
+          "bytes": 2664
+        },
+        {
+          "path": "music/CC-BY-4.0.txt",
+          "bytes": 18657
+        },
+        {
+          "path": "music/source-evidence.json",
+          "bytes": 2815
+        }
+      ],
+      "runtime_requests": [
+        "http://127.0.0.1:58752/archive/",
+        "http://127.0.0.1:58752/archive/assets/index-AKI9v5eL.js",
+        "http://127.0.0.1:58752/archive/assets/index-BSYG1x0r.css",
+        "http://127.0.0.1:58752/archive/music/meditation-01.mp3",
+        "http://127.0.0.1:58752/archive/assets/reader-DPIPlhP_.js",
+        "http://127.0.0.1:58752/archive/assets/pdf.worker.min-Dswkl-cV.mjs",
+        "http://127.0.0.1:58752/archive/books/zh-0087_read.pdf",
+        "http://127.0.0.1:58752/archive/assets/pdf.worker.min-Dswkl-cV.mjs",
+        "http://127.0.0.1:58752/archive/books/zh-0087_read.pdf",
+        "http://127.0.0.1:58752/archive/pdfjs/standard_fonts/LiberationSans-Regular.ttf",
+        "http://127.0.0.1:58752/archive/pdfjs/standard_fonts/LiberationSans-Bold.ttf"
+      ]
+    }
+  },
+  "music_observations": {
+    "runtime": {
+      "audio_elements": 1,
+      "tracks_requested": [
+        "http://127.0.0.1:58574/music/meditation-01.mp3",
+        "http://127.0.0.1:58574/music/meditation-02.mp3",
+        "http://127.0.0.1:58574/music/meditation-01.mp3"
+      ],
+      "volume": 0.55,
+      "muted": true
+    },
+    "licensed_assets": [
+      {
+        "file": "meditation-01.mp3",
+        "sha256": "ac1332a12fe020cbeee206c7f33a82e29109d5ce63636e3302454e3bdfc36187",
+        "bytes": 7042622,
+        "isrc": "USUAN1100163"
+      },
+      {
+        "file": "meditation-02.mp3",
+        "sha256": "4e7ead76cfdda0979ff7d771fbbc3dbb312ca80ce25b78f3cdcaef07fcc7c2da",
+        "bytes": 8261798,
+        "isrc": "USUAN1100162"
+      }
+    ]
+  },
+  "character_observations": {
+    "desktop": {
+      "start": {
+        "active": false,
+        "player": [
+          0,
+          0.13,
+          23
+        ],
+        "playerFacing": [
+          1.2246467991473532e-16,
+          -1
+        ],
+        "npcs": [
+          [
+            -5,
+            0.13,
+            21
+          ],
+          [
+            7,
+            0.13,
+            22
+          ],
+          [
+            -24,
+            0.13,
+            16
+          ],
+          [
+            25,
+            0.13,
+            12
+          ],
+          [
+            -20,
+            0.13,
+            -18
+          ],
+          [
+            12,
+            0.13,
+            -27
+          ]
+        ],
+        "nearestArtifact": -1,
+        "zone": {
+          "index": 0,
+          "id": "ground",
+          "label": "地面中庭"
+        },
+        "zones": [
+          {
+            "index": 0,
+            "id": "ground",
+            "label": "地面中庭",
+            "y": 0.13,
+            "kind": "annulus"
+          },
+          {
+            "index": 1,
+            "id": "reading-plaza",
+            "label": "阅读平台",
+            "y": 0.77,
+            "kind": "annulus"
+          },
+          {
+            "index": 2,
+            "id": "archive-1",
+            "label": "书廊 01",
+            "y": 0.57,
+            "kind": "annulus"
+          },
+          {
+            "index": 3,
+            "id": "archive-2",
+            "label": "书廊 02",
+            "y": 7.37,
+            "kind": "annulus"
+          },
+          {
+            "index": 4,
+            "id": "archive-3",
+            "label": "书廊 03",
+            "y": 14.17,
+            "kind": "annulus"
+          },
+          {
+            "index": 5,
+            "id": "archive-4",
+            "label": "书廊 04",
+            "y": 20.97,
+            "kind": "annulus"
+          },
+          {
+            "index": 6,
+            "id": "archive-5",
+            "label": "书廊 05",
+            "y": 27.77,
+            "kind": "annulus"
+          },
+          {
+            "index": 7,
+            "id": "archive-6",
+            "label": "书廊 06",
+            "y": 34.57,
+            "kind": "annulus"
+          },
+          {
+            "index": 8,
+            "id": "archive-7",
+            "label": "书廊 07",
+            "y": 41.37,
+            "kind": "annulus"
+          },
+          {
+            "index": 9,
+            "id": "bridge-A",
+            "label": "连接桥 A · 04",
+            "y": 20.97,
+            "kind": "bridge"
+          },
+          {
+            "index": 10,
+            "id": "bridge-B",
+            "label": "连接桥 B · 04",
+            "y": 20.97,
+            "kind": "bridge"
+          },
+          {
+            "index": 11,
+            "id": "bridge-C",
+            "label": "连接桥 C · 04",
+            "y": 20.97,
+            "kind": "bridge"
+          },
+          {
+            "index": 12,
+            "id": "observation-ring",
+            "label": "观景环 · 04",
+            "y": 20.97,
+            "kind": "annulus"
+          }
+        ],
+        "supported": true,
+        "bounds": {
+          "inner": 13.280000000000001,
+          "outer": 33.720000000000006,
+          "minAngle": null,
+          "maxAngle": null
+        }
+      },
+      "near": {
+        "active": true,
+        "player": [
+          4.684855734664095,
+          0.13,
+          12.426203231292533
+        ],
+        "playerFacing": [
+          0.936082771011101,
+          -0.35177982576631445
+        ],
+        "npcs": [
+          [
+            -5,
+            0.13,
+            21
+          ],
+          [
+            7,
+            0.13,
+            22
+          ],
+          [
+            -24,
+            0.13,
+            16
+          ],
+          [
+            25,
+            0.13,
+            12
+          ],
+          [
+            -20,
+            0.13,
+            -18
+          ],
+          [
+            12,
+            0.13,
+            -27
+          ]
+        ],
+        "nearestArtifact": 0,
+        "zone": {
+          "index": 0,
+          "id": "ground",
+          "label": "地面中庭"
+        },
+        "zones": [
+          {
+            "index": 0,
+            "id": "ground",
+            "label": "地面中庭",
+            "y": 0.13,
+            "kind": "annulus"
+          },
+          {
+            "index": 1,
+            "id": "reading-plaza",
+            "label": "阅读平台",
+            "y": 0.77,
+            "kind": "annulus"
+          },
+          {
+            "index": 2,
+            "id": "archive-1",
+            "label": "书廊 01",
+            "y": 0.57,
+            "kind": "annulus"
+          },
+          {
+            "index": 3,
+            "id": "archive-2",
+            "label": "书廊 02",
+            "y": 7.37,
+            "kind": "annulus"
+          },
+          {
+            "index": 4,
+            "id": "archive-3",
+            "label": "书廊 03",
+            "y": 14.17,
+            "kind": "annulus"
+          },
+          {
+            "index": 5,
+            "id": "archive-4",
+            "label": "书廊 04",
+            "y": 20.97,
+            "kind": "annulus"
+          },
+          {
+            "index": 6,
+            "id": "archive-5",
+            "label": "书廊 05",
+            "y": 27.77,
+            "kind": "annulus"
+          },
+          {
+            "index": 7,
+            "id": "archive-6",
+            "label": "书廊 06",
+            "y": 34.57,
+            "kind": "annulus"
+          },
+          {
+            "index": 8,
+            "id": "archive-7",
+            "label": "书廊 07",
+            "y": 41.37,
+            "kind": "annulus"
+          },
+          {
+            "index": 9,
+            "id": "bridge-A",
+            "label": "连接桥 A · 04",
+            "y": 20.97,
+            "kind": "bridge"
+          },
+          {
+            "index": 10,
+            "id": "bridge-B",
+            "label": "连接桥 B · 04",
+            "y": 20.97,
+            "kind": "bridge"
+          },
+          {
+            "index": 11,
+            "id": "bridge-C",
+            "label": "连接桥 C · 04",
+            "y": 20.97,
+            "kind": "bridge"
+          },
+          {
+            "index": 12,
+            "id": "observation-ring",
+            "label": "观景环 · 04",
+            "y": 20.97,
+            "kind": "annulus"
+          }
+        ],
+        "supported": true,
+        "bounds": {
+          "inner": 13.280000000000001,
+          "outer": 33.720000000000006,
+          "minAngle": null,
+          "maxAngle": null
+        }
+      },
+      "zones": [
+        {
+          "zone": {
+            "index": 1,
+            "id": "reading-plaza",
+            "label": "阅读平台"
+          },
+          "player": [
+            0,
+            0.77,
+            -6.5
+          ],
+          "bounds": {
+            "inner": 5.779999999999999,
+            "outer": 7.220000000000001,
+            "minAngle": null,
+            "maxAngle": null
+          }
+        },
+        {
+          "zone": {
+            "index": 2,
+            "id": "archive-1",
+            "label": "书廊 01"
+          },
+          "player": [
+            0,
+            0.57,
+            -39.8
+          ],
+          "bounds": {
+            "inner": 38.58,
+            "outer": 41.220000000000006,
+            "minAngle": -2.16,
+            "maxAngle": 2.16
+          }
+        },
+        {
+          "zone": {
+            "index": 3,
+            "id": "archive-2",
+            "label": "书廊 02"
+          },
+          "player": [
+            0,
+            7.37,
+            -39.8
+          ],
+          "bounds": {
+            "inner": 38.58,
+            "outer": 41.220000000000006,
+            "minAngle": -2.16,
+            "maxAngle": 2.16
+          }
+        },
+        {
+          "zone": {
+            "index": 4,
+            "id": "archive-3",
+            "label": "书廊 03"
+          },
+          "player": [
+            0,
+            14.17,
+            -39.8
+          ],
+          "bounds": {
+            "inner": 38.58,
+            "outer": 41.220000000000006,
+            "minAngle": -2.16,
+            "maxAngle": 2.16
+          }
+        },
+        {
+          "zone": {
+            "index": 5,
+            "id": "archive-4",
+            "label": "书廊 04"
+          },
+          "player": [
+            0,
+            20.97,
+            -39.8
+          ],
+          "bounds": {
+            "inner": 38.58,
+            "outer": 41.220000000000006,
+            "minAngle": -2.16,
+            "maxAngle": 2.16
+          }
+        },
+        {
+          "zone": {
+            "index": 6,
+            "id": "archive-5",
+            "label": "书廊 05"
+          },
+          "player": [
+            0,
+            27.77,
+            -39.8
+          ],
+          "bounds": {
+            "inner": 38.58,
+            "outer": 41.220000000000006,
+            "minAngle": -2.16,
+            "maxAngle": 2.16
+          }
+        },
+        {
+          "zone": {
+            "index": 7,
+            "id": "archive-6",
+            "label": "书廊 06"
+          },
+          "player": [
+            0,
+            34.57,
+            -39.8
+          ],
+          "bounds": {
+            "inner": 38.58,
+            "outer": 41.220000000000006,
+            "minAngle": -2.16,
+            "maxAngle": 2.16
+          }
+        },
+        {
+          "zone": {
+            "index": 8,
+            "id": "archive-7",
+            "label": "书廊 07"
+          },
+          "player": [
+            0,
+            41.37,
+            -39.8
+          ],
+          "bounds": {
+            "inner": 38.58,
+            "outer": 41.220000000000006,
+            "minAngle": -2.16,
+            "maxAngle": 2.16
+          }
+        },
+        {
+          "zone": {
+            "index": 9,
+            "id": "bridge-A",
+            "label": "连接桥 A · 04"
+          },
+          "player": [
+            -28.193902150139866,
+            20.97,
+            -0.5864141440472065
+          ],
+          "bounds": {
+            "inner": 15.58,
+            "outer": 40.82,
+            "minAngle": null,
+            "maxAngle": null
+          }
+        },
+        {
+          "zone": {
+            "index": 10,
+            "id": "bridge-B",
+            "label": "连接桥 B · 04"
+          },
+          "player": [
+            -3.3758842455475255,
+            20.97,
+            -27.997203531079023
+          ],
+          "bounds": {
+            "inner": 15.58,
+            "outer": 40.82,
+            "minAngle": null,
+            "maxAngle": null
+          }
+        },
+        {
+          "zone": {
+            "index": 11,
+            "id": "bridge-C",
+            "label": "连接桥 C · 04"
+          },
+          "player": [
+            28.16362606011144,
+            20.97,
+            -1.431840475126933
+          ],
+          "bounds": {
+            "inner": 15.58,
+            "outer": 40.82,
+            "minAngle": null,
+            "maxAngle": null
+          }
+        },
+        {
+          "zone": {
+            "index": 12,
+            "id": "observation-ring",
+            "label": "观景环 · 04"
+          },
+          "player": [
+            0,
+            20.97,
+            -14
+          ],
+          "bounds": {
+            "inner": 12.88,
+            "outer": 15.02,
+            "minAngle": null,
+            "maxAngle": null
+          }
+        }
+      ],
+      "after_roam": [
+        [
+          -3.617823235128114,
+          0.13,
+          20.47545213385897
+        ],
+        [
+          5.706549866682828,
+          0.13,
+          21.562329856300675
+        ],
+        [
+          -23.08295209861611,
+          0.13,
+          16.86473984262117
+        ],
+        [
+          25.43054310636228,
+          0.13,
+          10.979791369150611
+        ],
+        [
+          -20.157628510197696,
+          0.13,
+          -17.07724554760553
+        ],
+        [
+          12.552940186198953,
+          0.13,
+          -26.569941404560677
+        ]
+      ],
+      "geometries": 80
+    },
+    "mobile": {
+      "before": [
+        0,
+        0.13,
+        23
+      ],
+      "after": [
+        2.4619842048586707e-15,
+        0.13,
+        20.103626666666667
+      ]
+    }
+  },
+  "render_observations": {
+    "overview": 103.0,
+    "atrium": 70.0,
+    "gallery": 49.0,
+    "zenith": 101.0
+  }
+}

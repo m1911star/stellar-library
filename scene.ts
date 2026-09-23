@@ -1,9 +1,21 @@
 // Original procedural architecture. The library and its technologies are fictional.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { mergeStatic } from './rigs/static-merge.ts';
+import { mergeStatic } from './rigs/static-merge';
+import type { ReadingDocument } from './reader';
 
-export const CATALOG = [
+export type CatalogRecord = {
+  id: string; title: string; english: string; category: string; year: string; color: string; description: string;
+  document?: ReadingDocument;
+};
+type Artifact = {
+  root: THREE.Group; halo: THREE.Mesh; trimMaterial: THREE.MeshStandardMaterial;
+  coverTexture: THREE.CanvasTexture; phase: number; baseRotation: number;
+};
+/** An instanced box: position, scale, optional yaw and instance colour. */
+type Row = [x: number, y: number, z: number, w: number, h: number, d: number, angle?: number, color?: string];
+
+export const CATALOG: CatalogRecord[] = [
   { id: 'A-001', title: '群星航路图谱', english: 'ATLAS OF LOST STARS', category: '星图学 · 探索档案', year: '星历 2186', color: '#8be9df', description: '第一代远航者将陌生的星空逐一命名。那些早已熄灭的星辰，仍在这本图谱中保留着抵达它们的航线。翻开它，就像重新踏上一次没有归期的旅程。' },
   { id: 'A-002', title: '来自地球的信', english: 'LETTERS FROM EARTH', category: '人类记忆 · 文学典藏', year: '星历 2209', color: '#e8be7d', description: '雨落在屋檐上的声音，厨房里尚未冷却的茶，和一句来不及说完的再见。这些平凡的片段，被离开故乡的人们封存在同一册书里。',
     document: {
@@ -22,18 +34,18 @@ export const CATALOG = [
 const LEVELS = 7, STORY = 6.8, BAYS = 30, RADIUS = 43.5, START = -2.24, END = 2.24;
 const TAU = Math.PI * 2;
 
-export function createScene({ renderer }) {
+export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#060e17');
   scene.fog = new THREE.FogExp2('#071421', 0.0018);
-  const resources = new Set();
-  const occluders = [], pickables = [], artifacts = [], rings = [];
+  const resources = new Set<{ dispose(): void }>();
+  const occluders: THREE.Object3D[] = [], pickables: THREE.Mesh[] = [], artifacts: Artifact[] = [], rings: THREE.Group[] = [];
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   const dummy = new THREE.Object3D(), instanceColor = new THREE.Color();
   let seed = 2186, time = 0, selected = -1, bookCount = 0;
   const random = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
-  const between = (a, b) => a + (b - a) * random();
-  const standard = (color, roughness = 0.5, metalness = 0.3) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  const between = (a: number, b: number) => a + (b - a) * random();
+  const standard = (color: THREE.ColorRepresentation, roughness = 0.5, metalness = 0.3) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const metal = standard('#243741', 0.42, 0.65);
   const edge = standard('#566365', 0.35, 0.7);
   const backing = standard('#101e28', 0.8, 0.15);
@@ -49,14 +61,14 @@ export function createScene({ renderer }) {
   const brightLine = new THREE.LineBasicMaterial({ color: new THREE.Color('#6fe6e0').multiplyScalar(2.4), transparent: true, opacity: 0.8 });
   const glass = new THREE.MeshPhysicalMaterial({ color: '#7cadbb', metalness: 0.1, roughness: 0.17, transparent: true, opacity: 0.09, depthWrite: false, side: THREE.DoubleSide });
 
-  function mesh(geometry, material, parent = scene, x = 0, y = 0, z = 0) {
+  function mesh(geometry: THREE.BufferGeometry, material: THREE.Material, parent: THREE.Object3D = scene, x = 0, y = 0, z = 0) {
     const object = new THREE.Mesh(geometry, material);
     object.position.set(x, y, z); parent.add(object); return object;
   }
-  function box(parent, material, x, y, z, w, h, d) {
+  function box(parent: THREE.Object3D, material: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number) {
     const object = mesh(unitBox, material, parent, x, y, z); object.scale.set(w, h, d); return object;
   }
-  function batch(parent, material, rows, geometry = unitBox) {
+  function batch(parent: THREE.Object3D, material: THREE.Material, rows: Row[], geometry: THREE.BufferGeometry = unitBox) {
     const object = new THREE.InstancedMesh(geometry, material, rows.length);
     rows.forEach(([x, y, z, w, h, d, angle = 0, color], i) => {
       dummy.position.set(x, y, z); dummy.scale.set(w, h, d); dummy.rotation.set(0, angle, 0); dummy.updateMatrix();
@@ -67,18 +79,18 @@ export function createScene({ renderer }) {
     if (object.instanceColor) object.instanceColor.needsUpdate = true;
     object.computeBoundingSphere(); parent.add(object); return object;
   }
-  function line(points, material = ink, parent = scene, loop = false) {
+  function line(points: THREE.Vector3[], material = ink, parent: THREE.Object3D = scene, loop = false) {
     const geometry = new THREE.BufferGeometry().setFromPoints(points);
     const object = loop ? new THREE.LineLoop(geometry, material) : new THREE.Line(geometry, material);
     parent.add(object); return object;
   }
-  function ring(radius, y, material = ink, parent = scene, from = 0, to = TAU) {
+  function ring(radius: number, y: number, material = ink, parent: THREE.Object3D = scene, from = 0, to = TAU) {
     return line(Array.from({ length: 193 }, (_, i) => {
       const a = from + (to - from) * i / 192;
       return new THREE.Vector3(Math.sin(a) * radius, y, -Math.cos(a) * radius);
     }), material, parent);
   }
-  function annulus(inner, outer, height, from = 0, to = TAU) {
+  function annulus(inner: number, outer: number, height: number, from = 0, to = TAU) {
     const shape = new THREE.Shape(), n = Math.ceil((to - from) * 32);
     for (let i = 0; i <= n; i++) {
       const a = from + (to - from) * i / n;
@@ -93,9 +105,9 @@ export function createScene({ renderer }) {
     const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, steps: 1 });
     geometry.rotateX(-Math.PI / 2); return geometry;
   }
-  function signTexture(text, color = '#cfdbd2', width = 1024, height = 96) {
+  function signTexture(text: string, color = '#cfdbd2', width = 1024, height = 96) {
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = '#11212a'; ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = color; ctx.fillRect(24, 20, 3, height - 40);
     ctx.font = `400 ${height * 0.34}px monospace`; ctx.textBaseline = 'middle';
@@ -103,7 +115,7 @@ export function createScene({ renderer }) {
     const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
     texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); resources.add(texture); return texture;
   }
-  function person(parent, x, y, z, rotation = 0) {
+  function person(parent: THREE.Object3D, x: number, y: number, z: number, rotation = 0) {
     const group = new THREE.Group(); parent.add(group); group.position.set(x, y, z); group.rotation.y = rotation;
     mesh(new THREE.SphereGeometry(0.17, 8, 6), peopleMaterial, group, 0, 1.58, 0);
     mesh(new THREE.CylinderGeometry(0.20, 0.26, 0.66, 7), peopleMaterial, group, 0, 1.06, 0);
@@ -124,7 +136,7 @@ export function createScene({ renderer }) {
   const warmFill = new THREE.DirectionalLight('#edbf8f', 1.8); warmFill.position.set(-45, 28, 30); scene.add(warmFill);
   // The point light and emissive star share an owner and world scale; bloom is not illumination.
   const coreLight = new THREE.PointLight('#72d5dc', 1100, 100, 2); coreLight.position.set(0, 23, 0); scene.add(coreLight);
-  const portalLights = [];
+  const portalLights: THREE.PointLight[] = [];
 
   // Monumental plinth, inlaid approach, and actual miniature people provide scale.
   mesh(new THREE.CylinderGeometry(50.8, 51.6, 1.0, 160), metal, scene, 0, -1.4, 0);
@@ -145,18 +157,18 @@ export function createScene({ renderer }) {
   const palette = ['#4c777d', '#738b84', '#a79576', '#476876', '#8e705b', '#5d647e', '#2e5660', '#bcaa8b', '#426861'];
   const sections = ['01   ORIGINS / HUMAN MEMORY', '02   ASTRONOMY / STAR MAPS', '03   BOTANICA / LIFE FORMS', '04   CHRONICLES / CIVILIZATIONS', '05   COSMOLOGY / POSSIBILITIES', '06   POETRY / DISTANT VOICES', '07   THE UNWRITTEN / TOMORROW'];
   // All levels share one instanced draw per material; only the section signs keep a texture per level.
-  const shelfRows = [], wallRows = [], bookRows = [], pageRows = [], accentRows = [], brassRows = [];
+  const shelfRows: Row[] = [], wallRows: Row[] = [], bookRows: Row[] = [], pageRows: Row[] = [], accentRows: Row[] = [], brassRows: Row[] = [];
   const signGeometry = new THREE.PlaneGeometry(1, 1);
   for (let level = 0; level < LEVELS; level++) {
     const levelY = level * STORY + 0.18;
     const group = new THREE.Group(); group.position.y = levelY; scene.add(group);
-    const signRows = [];
+    const signRows: Row[] = [];
     const slab = mesh(annulus(36.8, 47.0, 0.38, START - 0.04, END + 0.04), deck, group); occluders.push(slab);
     ring(36.84, 0.12, brightLine, group, START - 0.04, END + 0.04);
     ring(46.8, 0.4, ink, group, START - 0.04, END + 0.04);
     for (let bay = 0; bay < BAYS; bay++) {
       const a = START + (END - START) * (bay + 0.5) / BAYS, sin = Math.sin(a), cos = Math.cos(a);
-      function put(rows, x, y, z, w, h, d, color) {
+      function put(rows: Row[], x: number, y: number, z: number, w: number, h: number, d: number, color?: string) {
         rows.push([RADIUS * sin + x * cos - z * sin, levelY + y, -RADIUS * cos + x * sin + z * cos, w, h, d, -a, color]);
       }
       put(wallRows, 0, 3.23, -0.39, 6.22, 6.05, 0.31);
@@ -201,7 +213,7 @@ export function createScene({ renderer }) {
   batch(scene, brass, brassRows); batch(scene, lowGlow, accentRows);
 
   // Continuous buttresses, recessed ribs and apertures give the stacked bays a structural order.
-  const columns = [], columnTrims = [], footings = [];
+  const columns: Row[] = [], columnTrims: Row[] = [], footings: Row[] = [];
   for (let i = 0; i <= BAYS; i += 3) {
     const a = START + (END - START) * i / BAYS;
     columns.push([Math.sin(a) * 46.5, 24.0, -Math.cos(a) * 46.5, 1.45, 49.0, 2.35, -a]);
@@ -305,7 +317,7 @@ export function createScene({ renderer }) {
     const satellite = mesh(new THREE.OctahedronGeometry(0.22), cyan, orbit, radius, 0, 0);
     satellite.rotation.z = Math.PI / 4; rings.push(orbit);
   }
-  const corePositions = [];
+  const corePositions: number[] = [];
   for (let i = 0; i < 320; i++) {
     const a = between(0, TAU), cos = between(-1, 1), r = between(5.35, 5.5), sin = Math.sqrt(1 - cos * cos);
     corePositions.push(r * sin * Math.cos(a), r * cos, r * sin * Math.sin(a));
@@ -341,7 +353,7 @@ export function createScene({ renderer }) {
     for (const xx of [-0.9, 0.9]) box(root, brass, xx, 0, 0.31, 0.038, 2.66, 0.016);
     for (let page = 0; page < 7; page++) box(root, edge, 0.902, 0, -0.17 + page * 0.055, 0.006, 2.49, 0.006);
     const canvas = document.createElement('canvas'); canvas.width = 384; canvas.height = 512;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = '#102731'; ctx.fillRect(0, 0, 384, 512);
     ctx.strokeStyle = record.color; ctx.lineWidth = 1.2;
     ctx.strokeRect(17, 18, 350, 476);
@@ -367,7 +379,7 @@ export function createScene({ renderer }) {
   });
 
   // Far field: faint stars and a single crescent world, with no remote textures.
-  const stars = [], dust = [];
+  const stars: number[] = [], dust: number[] = [];
   for (let i = 0; i < 2400; i++) {
     const a = between(0, TAU), c = between(-0.35, 1), r = between(190, 650), s = Math.sqrt(1 - c * c);
     stars.push(r * s * Math.sin(a), r * c, r * s * Math.cos(a));
@@ -390,7 +402,7 @@ export function createScene({ renderer }) {
   // and selection-toggled parts stay live; artifact roots already merged their own rigid parts.
   mergeStatic(scene, { occluders, keep: new Set([geodesic, corePoints, dustCloud, ...rings, ...artifacts.flatMap(artifact => [artifact.root, artifact.halo])]) });
 
-  function setWarm(warm) {
+  function setWarm(warm: boolean) {
     key.color.set(warm ? '#ffe3b6' : '#c5dbed'); key.intensity = warm ? 3.7 : 2.9;
     skyFill.color.set(warm ? '#d3c8b8' : '#94b7d1'); skyFill.intensity = warm ? 1.45 : 1.2;
     warmFill.intensity = warm ? 2.7 : 1.8;
@@ -398,11 +410,11 @@ export function createScene({ renderer }) {
     cyan.color.set(warm ? '#f4d4a0' : '#a0e5da'); cyan.emissive.set(warm ? '#eaba79' : '#66d6d1');
     portalLights.forEach(light => { light.color.set(warm ? '#f2c58a' : '#72d5dc'); light.intensity = warm ? 320 : 240; });
   }
-  function select(index) {
+  function select(index: number) {
     selected = index;
     artifacts.forEach((artifact, i) => { artifact.halo.visible = i === index; artifact.trimMaterial.emissiveIntensity = i === index ? 3.5 : 2.0; });
   }
-  function update(dt) {
+  function update(dt: number) {
     if (dt <= 0) return false;
     time += dt;
     hologram.uniforms.time.value = time; beamMaterial.uniforms.time.value = time;
@@ -418,10 +430,11 @@ export function createScene({ renderer }) {
   }
   function dispose() {
     scene.traverse(object => {
-      if (object.geometry) resources.add(object.geometry);
-      for (const material of Array.isArray(object.material) ? object.material : object.material ? [object.material] : []) resources.add(material);
+      const { geometry, material } = object as Partial<THREE.Mesh>;
+      if (geometry) resources.add(geometry);
+      for (const entry of Array.isArray(material) ? material : material ? [material] : []) resources.add(entry);
     });
-    for (const resource of resources) resource.dispose?.();
+    for (const resource of resources) resource.dispose();
   }
   return { scene, update, dispose, setWarm, select, artifacts, pickables, occluders, stats: { books: bookCount, levels: LEVELS, artifacts: CATALOG.length } };
 }

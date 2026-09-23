@@ -75,11 +75,11 @@
 
 ### 3. 复用现有场景，明确控制权
 
-现有 `main.js` 已有 `showBook()`、Raycaster、详情面板和按需渲染循环；`rigs/camera-orbit-follow.ts`（原 JS，阶段 3 增量迁移）已提供 `focus()` 运镜。不能把这些重新列为待开发功能。
+现有 `main.js`（现已拆分为 `main.ts`、`picking.ts`、`render-loop.ts` 等 TS 模块）已有 `showBook()`、Raycaster、详情面板和按需渲染循环；`rigs/camera-orbit-follow.ts`（原 JS，阶段 3 增量迁移）已提供 `focus()` 运镜。不能把这些重新列为待开发功能。
 
 - 在现有详情中增加“开始阅读”，而不是把点击藏书直接改成打开阅读器；保持现有目录与场景拾取行为。
 - 复用现有 renderer、相机 rig 和调度循环；只创建一个可复用的精细阅读模型，不改造两万多册背景实例书。
-- 阅读模型使用独立的根节点，不让 `world.update()` 接管它。当前 `scene.js` 每帧改写展示藏书的浮动位置，不能让这段逻辑与飞入/阅读动画同时写同一个变换。
+- 阅读模型使用独立的根节点，不让 `world.update()` 接管它。当前 `scene.ts`（原 `scene.js`）每帧改写展示藏书的浮动位置，不能让这段逻辑与飞入/阅读动画同时写同一个变换。
 - 进入阅读前保存相机位置/目标、当前视角及控制状态。阅读期间暂停背景环境运动但不改写用户的暂停偏好；退出时恢复，不擅自重置光照。
 - 阅读模式统一处理指针和键盘：拖页时禁用 OrbitControls 的相关输入，并阻止场景拾取；左右键用于翻页，不再同时绕相机旋转。
 - 阅读动画必须加入现有帧循环的“仍需绘制”判断；即使用户暂停背景动画，主动翻页仍然有效。静止阅读和后台标签页不持续空转。
@@ -99,6 +99,7 @@
 
 - 安装 `typescript`、与当前 Three.js 版本匹配的 `@types/three`；PDF 功能使用 `pdfjs-dist`，不再增加阅读器框架。
 - 最小 `tsconfig.json`：`strict`、`noEmit`、`moduleResolution: "Bundler"`，迁移期允许 JS 共存（`allowJs`，不强制全仓 `checkJs`）。
+- **迁移已完成**：阶段 7 之后按用户要求把 `main.js` 拆为 `main.ts`、`walk-mode.ts`、`picking.ts`、`music-player.ts`、`layout-controls.ts`、`render-loop.ts`、`dom.ts`，并把 `scene.js`、`rigs/post-stack.js` 迁为 TS；`tsconfig.json` 已移除 `allowJs`，只检查 `*.ts` 与 `rigs/*.ts`。构建脚本 `scripts/*.mjs` 在 Node 下运行，不属于应用源码。
 - 新阅读代码优先集中在 `reader.ts` 和 PDF 页面处理模块中，类型就近定义；不预建通用 `types.ts`、`IPageSource`、插件注册器或多格式适配体系。
 - 只迁移实际需要修改的旧模块，每次迁移保持独立、可回归；不要同时重写全部 `rigs/`。
 - `viewer-contract.ts` 已随阶段 3 补齐 Window 类型；保留 `window.__sceneReady` / `window.__viewer` 名字与原有视角操作，只在原接口增加只读 `getState()` 相机/资源观察，不建立第二套调试全局对象。

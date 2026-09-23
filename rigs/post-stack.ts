@@ -1,4 +1,4 @@
-// post-stack.js - pmndrs postprocessing 6.39.4 with three 0.180.0. Change the bloom threshold
+// post-stack.ts - pmndrs postprocessing 6.39.4 with three 0.180.0. Change the bloom threshold
 // first: it must sit above every diffuse surface and below the emissives, or the whole frame
 // glows. Pass dof only when something in the scene is genuinely meant to be out of focus.
 //
@@ -12,29 +12,27 @@
 // whose `toneMappingExposure` uniform the renderer sets on every material it refreshes. Set it
 // before the first render; dispose() restores both values. Note: an SRGB scene.background is
 // toneMapped=false on the canvas path, but it IS tone mapped here, so the sky reads a shade deeper.
-import { HalfFloatType, NoToneMapping } from 'three';
+import { HalfFloatType, NoToneMapping, type Camera, type Scene, type WebGLRenderer } from 'three';
 import {
   BloomEffect, DepthOfFieldEffect, EffectComposer, EffectPass, RenderPass, ToneMappingEffect,
-  ToneMappingMode, VignetteEffect
+  ToneMappingMode, VignetteEffect, type Effect
 } from 'postprocessing';
 
 const TONE_MAPPING_MODES = { ACESFilmic: ToneMappingMode.ACES_FILMIC, AgX: ToneMappingMode.AGX, Neutral: ToneMappingMode.NEUTRAL };
 
-/**
- * @param {object} options
- * @param {THREE.WebGLRenderer} options.renderer
- * @param {THREE.Scene} options.scene
- * @param {THREE.Camera} options.camera
- * @param {{threshold: number, strength: number, radius: number}} [options.bloom]
- * @param {number} [options.vignette] - darkness 0..1; 0 disables the effect.
- * @param {{focusDistance: number, focusRange: number, bokehScale: number}} [options.dof]
- * @param {{mode: 'ACESFilmic'|'AgX'|'Neutral', exposure: number}} [options.toneMapping]
- * @returns {{composer, effects, render(dt), setSize(w, h), dispose()}}
- */
-export function createPostStack({ renderer, scene, camera, bloom, vignette = 0, dof = null, toneMapping = null }) {
+export type PostStackOptions = {
+  renderer: WebGLRenderer; scene: Scene; camera: Camera;
+  bloom?: { threshold: number; strength: number; radius: number };
+  /** Darkness 0..1; 0 disables the effect. */
+  vignette?: number;
+  dof?: { focusDistance: number; focusRange: number; bokehScale?: number } | null;
+  toneMapping?: { mode: keyof typeof TONE_MAPPING_MODES; exposure: number } | null;
+};
+
+export function createPostStack({ renderer, scene, camera, bloom, vignette = 0, dof = null, toneMapping = null }: PostStackOptions) {
   const composer = new EffectComposer(renderer, { frameBufferType: HalfFloatType });
   composer.addPass(new RenderPass(scene, camera));
-  const effects = {};
+  const effects: { bloom?: BloomEffect; vignette?: VignetteEffect; dof?: DepthOfFieldEffect; toneMapping?: ToneMappingEffect } = {};
   if (bloom) {
     effects.bloom = new BloomEffect({
       luminanceThreshold: bloom.threshold,
@@ -61,16 +59,16 @@ export function createPostStack({ renderer, scene, camera, bloom, vignette = 0, 
     if (Number.isFinite(toneMapping.exposure)) renderer.toneMappingExposure = toneMapping.exposure;
     effects.toneMapping = new ToneMappingEffect({ mode }); // last in, last operator in the shader
   }
-  const list = Object.values(effects);
+  const list: Effect[] = Object.values(effects);
   // One EffectPass merges the shaders; a pass per effect costs a full-screen blit each.
   if (list.length) composer.addPass(new EffectPass(camera, ...list));
   return {
     composer,
     effects,
     /** Call instead of renderer.render; dt drives the effects' own time uniforms. */
-    render(dt) { composer.render(dt); },
+    render(dt: number) { composer.render(dt); },
     /** Call from the same ResizeObserver that resizes the renderer. */
-    setSize(width, height) { composer.setSize(width, height); },
+    setSize(width: number, height: number) { composer.setSize(width, height); },
     dispose() {
       renderer.toneMapping = previous.toneMapping; renderer.toneMappingExposure = previous.exposure;
       for (const effect of list) effect.dispose();

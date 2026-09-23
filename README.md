@@ -10,7 +10,7 @@
 | 目录与场景拾取、典藏详情、相机交互 | 已实现 |
 | 场景暂停、光照切换、响应式布局、基础键盘操作 | 已实现 |
 | 真实 PDF 阅读与拟真翻页 | 核心五阶段完成：单/双页、稳定镜头翻页、装帧/拖动、缩放平移、有界缓存与错误恢复 |
-| 渐进式 TypeScript 迁移与独立类型检查 | 新阅读模块为 TS，`npm run typecheck` 已可用；旧 JS 共存 |
+| TypeScript 与独立类型检查 | 全部应用源码为 strict TS，`npm run typecheck` 覆盖所有模块；仅构建脚本保留 `.mjs` |
 | 授权清晰的钢琴背景音乐 | 已实现：两首原始 CC BY 4.0 钢琴录音、单实例播放器、偏好/后台/失败处理 |
 | 可移动、可交互的小人角色 | 已实现：第三人称自由移动、六位 NPC、地面/展台边界、近距离典藏交互及移动触控 |
 
@@ -140,7 +140,7 @@ npm run typecheck && npm run build && npm test
 - 阅读视口按工具栏实测高度留白；主要触控按钮至少 44 CSS px。横向 PDF 在小屏适合页面时字仍可能较小，请选择 150%/200% 并拖动平移。署名可在同源“许可/署名”入口完整查看。
 - C01–C10、12 轮混合阅读开关、真实 worker 退出、固定翻页镜头、全屏侧栏和音乐均已有证据；`/archive/` 下也真实播放音频并逐字节核对 PDF、worker、字体、WASM、音频、许可和源码。
 - headless Chromium 的所有标签都报告可见，因此场景、翻页和音乐的后台分支使用明确标注的 `document.hidden`/visibilitychange 模拟，另检查原生 freeze/active 生命周期；不声称完成了 OS/物理设备后台驻留测试。
-- 本次本地观测（含 Playwright 操作等待及普通动画）：冷开约 0.81 秒、后续打开中位约 0.81 秒、翻页中位约 0.81 秒；不是设备性能承诺。最终初始 JS/CSS 资源共 721,968 bytes（此 HTTP 服务未 gzip，不含 HTML），没有 PDF、reader、worker 或音频预载。
+- 本次本地观测（含 Playwright 操作等待及普通动画）：冷开约 0.81 秒、后续打开中位约 0.81 秒、翻页中位约 0.81 秒；不是设备性能承诺。最终初始 JS/CSS 资源共 722,797 bytes（此 HTTP 服务未 gzip，不含 HTML），没有 PDF、reader、worker 或音频预载。
 - 测试专用 PDF 保存在 `tests/fixtures/`，是本项目生成的原始测试文字/几何，不随产品发布，也不是实际中文样本的替代品；正常运行测试不需要 ReportLab。
 - 页面缓存同时受 6 个非空槽位和 48 MiB 基础 RGBA 数据约束（含进行中的栅格分配），每页最多 2,097,152 pixels / 8 MiB、无 mipmap。该统计不是总 GPU 显存；PDF 内部数据和驱动分配另计。
 - `npm run typecheck` 独立执行 `tsc --noEmit`，Vite 构建成功不能替代类型检查。
@@ -156,9 +156,9 @@ npm run typecheck && npm run build && npm test
 | `music-player.ts` | 单实例背景音乐播放器、偏好与后台暂停 |
 | `layout-controls.ts` | 侧栏收展与全屏（进入全屏收起侧栏，退出恢复） |
 | `render-loop.ts` / `dom.ts` | 按需渲染调度器 / 类型化 DOM 查找、屏幕阅读器播报与视角标题 |
-| `scene.js` | 程序化场景、六件典藏数据与模型、场景动画、资源释放 |
+| `scene.ts` | 程序化场景、六件典藏数据与模型、场景动画、资源释放 |
 | `rigs/camera-orbit-follow.ts` | OrbitControls、可取消聚焦与阅读前阻尼收敛 |
-| `rigs/post-stack.js` | 后处理、色调映射与相应资源管理 |
+| `rigs/post-stack.ts` | 后处理、色调映射与相应资源管理 |
 | `rigs/static-merge.ts` | 首帧前把静态网格/线条按材质合并为单次绘制，保留动画、拾取和遮挡角色 |
 | `viewer-contract.ts` | 既有场景就绪/视角接口、Window 类型声明、只读相机/渲染资源诊断 |
 | `reader.ts` / `pdf-pages.ts` | 阅读状态与 3D 页面 / 本地 PDF.js 加载、栅格化及取消 |
@@ -175,5 +175,5 @@ npm run typecheck && npm run build && npm test
 - 保留 `window.__sceneReady` 和 `window.__viewer` 的名称及行为；新功能通过用户可观察的状态测试，不另建调试全局对象。
 - 同一物体或相机只有一个有效控制者；角色移动、OrbitControls、典藏近观和 PDF 阅读按状态交接，不能同时争抢输入。
 - 暂停偏好、光照选择、焦点和 reduced-motion 行为不能被新功能悄悄重置。
-- 重复的静态装饰使用 `batch()` 实例化，或交给 `scene.js` 末尾的 `mergeStatic()` 合批；会动画、可拾取或需单独切换的物体放进它的 `keep`。不要让每件小装饰各占一次 draw call。
+- 重复的静态装饰使用 `batch()` 实例化，或交给 `scene.ts` 末尾的 `mergeStatic()` 合批；会动画、可拾取或需单独切换的物体放进它的 `keep`。不要让每件小装饰各占一次 draw call。
 - 新增 PDF、音乐或模型前核验具体资源的使用与分发许可；公开可访问不等于可自由转载。资源记录与接入要求见 [核心规范](docs/CORE.md)。

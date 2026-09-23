@@ -207,7 +207,9 @@
 | 5 | `ade8e68` | 固定翻页镜头、全屏侧栏、C01–C10 与静态许可交付 |
 | 6 | `9b28276` | 两首授权钢琴录音、单实例播放器及 273 项最终回归 |
 | 7 | `a99da06` | 多区域角色/NPC 漫游、朝向修复及 311 项回归 |
-| 性能 | 本提交 | 静态装饰合批、角色实例化与 draw call 回归上限（315 项） |
+| 性能 | `f9e161d` | 静态装饰合批、角色实例化与 draw call 回归上限（315 项） |
+| TS 拆分 | `563cbd5` | `main.js` 拆为职责单一的 TS 模块 |
+| TS 完成 | 本提交 | `scene`、`post-stack` 迁为 TS，移除 `allowJs` |
 
 截至阶段 6，阅读与音乐目标完成。物理设备/Safari/低端 GPU 或锁屏音频认证、OCR/文本层、注释/搜索/云同步、任意 PDF 上传、音频淡入淡出/空间化/Media Session、Service Worker 离线缓存均未作为交付宣称。随后用户明确启动下列角色阶段。
 
@@ -269,3 +271,23 @@
 ### 明确限制
 
 合并后的静态网格不再逐件视锥剔除，近景视角会多处理少量顶点，但绘制次数显著减少。六件典藏仍各约 5 次绘制（封面贴图与材质不同），七块分区标牌各 1 次；这些是有意保留的边界，不是遗漏。新增静态装饰应继续走 `batch()` 或 `mergeStatic()`，否则 draw call 上限检查会失败。
+
+## 重构 — 拆分 main.js 并完成 TypeScript 迁移
+
+完成日期：2026-09-23。Commit message：`refactor(app): split main.js into typed TypeScript modules` 与 `refactor(scene): finish the TypeScript migration`。
+
+### 变更
+
+- 原 `main.js` 的 `start()` 是约 400 行的闭包，混合了漫游、拾取、音乐、侧栏/全屏、键盘和渲染循环。现拆为：`main.ts`（视角、典藏详情、阅读入口、键盘分发、生命周期与每帧调度）、`walk-mode.ts`（漫游输入、HUD、光梯与相机跟随）、`picking.ts`（拾取与悬停提示）、`music-player.ts`、`layout-controls.ts`（侧栏与全屏）、`render-loop.ts` 和 `dom.ts`（类型化查找、播报、视角标题）。模块之间用显式依赖和回调连接，没有新增事件总线、全局状态或框架。
+- `scene.js`、`rigs/post-stack.js` 迁为 TS：书目 `CatalogRecord` 直接复用阅读器的 `ReadingDocument` 类型（仅类型导入，不把 reader 拉进首屏包），实例化行使用具名元组 `Row`，后处理选项有明确类型。`tsconfig.json` 移除 `allowJs`，只检查 `*.ts` 与 `rigs/*.ts`；构建脚本 `scripts/*.mjs` 仍为 Node 脚本。
+- 行为、监听器注册顺序、DOM 契约、`window.__sceneReady` / `window.__viewer` 均不变。
+
+### 验证
+
+1. `npm run typecheck && npm run build && npm test` 串行通过，**315 项**。[日志](evidence/ts-1/validation.txt) / [结果](evidence/ts-1/results.json)
+2. reduced-motion 暂停下，四个视角、典藏近观和漫游画面（桌面 + 手机）与合批后的构建逐像素相同（差异像素 0%）；每帧 draw call、renderer 几何和纹理数也完全一致。
+3. 初始 JS/CSS 为 **722,797 bytes**（拆分前 721,968）；阅读模块仍单独按需加载。
+
+### 明确限制
+
+这是结构迁移，不改变功能。未开启 `noUnusedLocals` 等更严格选项；`scene.ts` 中两种未使用的旧材质原样保留，留待有明确需求时清理。
