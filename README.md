@@ -150,7 +150,12 @@ npm run typecheck && npm run build && npm test
 | 文件 | 职责 |
 | --- | --- |
 | `index.html` / `style.css` | DOM 界面、布局与视觉样式 |
-| `main.js` | UI 事件、场景拾取、相机接入、生命周期与按需渲染调度 |
+| `main.ts` | 启动与状态编排：视角、典藏详情、阅读入口、键盘分发、生命周期与每帧调度 |
+| `walk-mode.ts` | 角色漫游的输入、HUD、光梯切换与第三人称相机跟随 |
+| `picking.ts` | 场景拾取与悬停提示，排除被楼板/书架遮挡的典藏 |
+| `music-player.ts` | 单实例背景音乐播放器、偏好与后台暂停 |
+| `layout-controls.ts` | 侧栏收展与全屏（进入全屏收起侧栏，退出恢复） |
+| `render-loop.ts` / `dom.ts` | 按需渲染调度器 / 类型化 DOM 查找、屏幕阅读器播报与视角标题 |
 | `scene.js` | 程序化场景、六件典藏数据与模型、场景动画、资源释放 |
 | `rigs/camera-orbit-follow.ts` | OrbitControls、可取消聚焦与阅读前阻尼收敛 |
 | `rigs/post-stack.js` | 后处理、色调映射与相应资源管理 |
