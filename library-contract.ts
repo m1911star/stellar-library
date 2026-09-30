@@ -1,0 +1,73 @@
+export type LibraryMetadata = {
+  title: string;
+  author: string;
+  description: string;
+  language: string;
+  category: string;
+  collection: string;
+  sourceUrl: string;
+  license: string;
+};
+
+export type LibraryBook = LibraryMetadata & {
+  id: string;
+  published: boolean;
+  addedAt: string;
+  updatedAt: string;
+  versionId: string;
+  filename: string;
+  bytes: number;
+  pageCount: number;
+  sha256: string;
+  fileUrl: string;
+  coverUrl: string;
+  rightsUrl: string;
+  textAvailable: boolean;
+};
+
+export type ImportStatus = 'uploading' | 'queued' | 'processing' | 'ready' | 'failed' | 'duplicate';
+export type ImportJob = {
+  id: string;
+  filename: string;
+  bytes: number;
+  status: ImportStatus;
+  bookId: string | null;
+  duplicateBookId: string | null;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+  canRetry: boolean;
+};
+
+export type LibraryInfo = {
+  mode: 'local';
+  dataDirectory: string;
+  maxUploadBytes: number;
+  token: string;
+};
+
+export type BookPage = {
+  items: LibraryBook[];
+  total: number;
+  page: number;
+  pageSize: number;
+  collections: string[];
+};
+
+export type ImportPage = {
+  items: ImportJob[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+export type BookQuery = {
+  q?: string;
+  collection?: string;
+  published?: 'true' | 'false' | 'all';
+  page?: number;
+  pageSize?: number;
+};
+
+export type ImportRequest = { filename: string; bytes: number; bookId?: string };
+export type BookUpdate = Partial<LibraryMetadata> & { published?: boolean };
