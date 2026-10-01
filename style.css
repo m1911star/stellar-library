@@ -80,3 +80,4 @@ html[data-reading] .viewport:after{display:none}
   #reader[data-state="ready"] #reader-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media(max-width:360px){.brand{gap:6px}.brand strong{font-size:10px;letter-spacing:.5px;white-space:nowrap}.brand small{font-size:5px;letter-spacing:.4px}}

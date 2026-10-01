@@ -1,0 +1,76 @@
+import type { BookPage, BookQuery, BookUpdate, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo } from './library-contract';
+
+const SERVICE_HINT = '本地书库服务未连接。请运行 npm run dev，或 npm run build 后运行 npm start。';
+
+async function decode<T>(response: Response): Promise<T> {
+  if (!(response.headers.get('content-type') ?? '').includes('application/json')) throw new Error(SERVICE_HINT);
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error ?? `书库请求失败（${response.status}）。`);
+  return value as T;
+}
+
+/** Same-origin client. Files are uploaded as binary streams, never embedded in JSON. */
+export class LibraryClient {
+  private session: LibraryInfo | null = null;
+
+  async info(): Promise<LibraryInfo> {
+    try {
+      const response = await fetch('/api/library', { cache: 'no-store' });
+      const value = await decode<LibraryInfo>(response);
+      if (value.mode !== 'local' || !value.token) throw new Error(SERVICE_HINT);
+      this.session = value;
+      return value;
+    } catch (error) {
+      if (error instanceof TypeError) throw new Error(SERVICE_HINT);
+      throw error;
+    }
+  }
+
+  private async request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (method !== 'GET') {
+      this.session ??= await this.info();
+      headers['X-Library-Token'] = this.session.token;
+      headers['Content-Type'] = 'application/json';
+    }
+    try {
+      return await decode<T>(await fetch(`/api/${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' }));
+    } catch (error) {
+      if (error instanceof TypeError) throw new Error(SERVICE_HINT);
+      throw error;
+    }
+  }
+
+  books(query: BookQuery = {}) {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== '') search.set(key, String(value));
+    return this.request<BookPage>(`books?${search}`);
+  }
+
+  book(id: string) { return this.request<LibraryBook>(`books/${encodeURIComponent(id)}`); }
+  updateBook(id: string, patch: BookUpdate) { return this.request<LibraryBook>(`books/${encodeURIComponent(id)}`, 'PATCH', patch); }
+  imports(page = 1, pageSize = 50) { return this.request<ImportPage>(`imports?page=${page}&pageSize=${pageSize}`); }
+  importJob(id: string) { return this.request<ImportJob>(`imports/${encodeURIComponent(id)}`); }
+  createImport(request: ImportRequest) { return this.request<ImportJob>('imports', 'POST', request); }
+  retry(id: string) { return this.request<ImportJob>(`imports/${encodeURIComponent(id)}/retry`, 'POST'); }
+
+  async upload(id: string, file: File, onProgress?: (fraction: number) => void): Promise<ImportJob> {
+    this.session ??= await this.info();
+    const token = this.session.token;
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open('PUT', `/api/imports/${encodeURIComponent(id)}/file`);
+      request.setRequestHeader('X-Library-Token', token);
+      request.setRequestHeader('Content-Type', 'application/pdf');
+      request.responseType = 'json';
+      request.upload.addEventListener('progress', event => { if (event.lengthComputable) onProgress?.(event.loaded / event.total); });
+      request.addEventListener('load', () => {
+        if (request.status >= 200 && request.status < 300 && request.response?.id) { onProgress?.(1); resolve(request.response as ImportJob); }
+        else reject(new Error(request.response?.error ?? `上传失败（${request.status}）。请检查服务连接。`));
+      });
+      request.addEventListener('error', () => reject(new Error(SERVICE_HINT)));
+      request.addEventListener('abort', () => reject(new Error('上传已取消。')));
+      request.send(file);
+    });
+  }
+}

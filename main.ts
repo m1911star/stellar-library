@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { CATALOG, createScene } from './scene';
+import { createScene } from './scene';
+import { EXHIBITS } from './exhibits';
 import { installViewer } from './viewer-contract';
 import { createCameraRig } from './rigs/camera-orbit-follow';
 import { createPostStack } from './rigs/post-stack';
@@ -11,6 +12,8 @@ import { createPicking } from './picking';
 import { createWalkMode } from './walk-mode';
 import { installLayoutControls } from './layout-controls';
 import type { createReader } from './reader';
+import type { LibraryBook } from './library-contract';
+import type { installLibraryPanel } from './library-panel';
 
 type ViewName = 'overview' | 'atrium' | 'gallery' | 'zenith';
 const VIEW_LABELS: Record<ViewName, [string, string, string]> = {
@@ -45,6 +48,9 @@ function start() {
   });
   let loop: RenderLoop | null = null, paused = reducedMotion.matches, warm = false, selected = -1;
   let reader: ReturnType<typeof createReader> | null = null, readerRequest = 0;
+  let libraryPanel: ReturnType<typeof installLibraryPanel> | null = null;
+  let libraryLoading: Promise<ReturnType<typeof installLibraryPanel>> | null = null;
+  let libraryControls = true;
   const invalidate = () => loop?.invalidate();
   const rig = createCameraRig({ camera, canvas, views: VIEWS, invalidate,
     limits: { minPolarDeg: 8, maxPolarDeg: 112, minDist: 4, maxDist: 290 } });
@@ -55,12 +61,13 @@ function start() {
   count.title = `${world.stats.books.toLocaleString()} 册实际生成的三维藏书`;
   count.dataset.count = String(world.stats.books);
 
-  const picking = createPicking({ canvas, camera, world, blocked: () => !!reader?.active || walk.active, onPick: index => showBook(index) });
+  const picking = createPicking({ canvas, camera, world, blocked: () => !!reader?.active || !!libraryPanel?.active || walk.active, onPick: index => showBook(index) });
   const walk = createWalkMode({ camera, canvas, rig, characters, detail, views: VIEWS, invalidate,
-    reading: () => !!reader?.active, clearPointer: picking.clear, restoreView: name => view(name, true), openArtifact: index => showBook(index) });
+    reading: () => !!reader?.active || !!libraryPanel?.active, clearPointer: picking.clear, restoreView: name => view(name, true), openArtifact: index => showBook(index) });
 
   function view(name: string, smooth = false) {
     if (!isView(name)) return false;
+    libraryPanel?.close();
     if (walk.active) walk.leave(false);
     ++readerRequest; reader?.close();
     if (detail.open) detail.close();
@@ -84,11 +91,11 @@ function start() {
     camera.updateProjectionMatrix(); reader?.resize(); invalidate();
   }
   function showBook(index: number) {
-    if (!Number.isInteger(index) || !CATALOG[index]) return;
+    if (!Number.isInteger(index) || !EXHIBITS[index]) return;
     if (walk.active) { walk.clearInput(); walk.staleNearby(); }
     ++readerRequest; reader?.close();
     selected = index; world.select(index);
-    const record = CATALOG[index];
+    const record = EXHIBITS[index];
     for (const button of document.querySelectorAll<HTMLElement>('[data-book]')) button.setAttribute('aria-pressed', String(Number(button.dataset.book) === index));
     for (const button of document.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', 'false');
     $('#detail-id').textContent = `ARCHIVE / ${record.id}`;
@@ -112,7 +119,7 @@ function start() {
     } else rig.focus(target.toArray(), 8.7, direction.toArray());
     resize(); announce(`正在查看典藏：${record.title}`); invalidate();
   }
-  for (const [i, record] of CATALOG.entries()) {
+  for (const [i, record] of EXHIBITS.entries()) {
     const button = document.createElement('button');
     button.type = 'button'; button.className = 'book-item'; button.dataset.book = String(i);
     button.setAttribute('aria-pressed', 'false'); button.setAttribute('aria-controls', 'book-detail');
@@ -124,8 +131,51 @@ function start() {
     const use = document.createElementNS('http://www.w3.org/2000/svg', 'use'); use.setAttribute('href', '#i-arrow'); icon.append(use);
     button.append(number, swatch, title, icon); button.addEventListener('click', () => showBook(i)); $('#book-list').append(button);
   }
+  function readerInstance(create: typeof createReader) {
+    return reader ??= create({ renderer, camera, controls: rig.controls, invalidate, onClose: () => { picking.clear(); resize(); } });
+  }
+  async function readLibraryBook(book: LibraryBook, trigger: HTMLElement) {
+    const request = ++readerRequest;
+    walk.clearInput(); picking.clear(); reader?.close();
+    const { createReader } = await import('./reader');
+    if (request !== readerRequest) return;
+    rig.settle();
+    readerInstance(createReader).open({
+      title: book.title, author: book.author, file: book.fileUrl,
+      sourceUrl: book.sourceUrl, license: book.license, licenseEvidence: book.rightsUrl,
+      attribution: [book.author || '作者未填写', book.license || '个人使用 · 未审核分发许可', `文档版本 ${book.versionId.slice(0, 8)}`].join(' · '),
+    }, trigger);
+    resize();
+  }
+  async function openLibrary(previewId?: string) {
+    try {
+      libraryLoading ??= import('./library-panel').then(({ installLibraryPanel }) => {
+        libraryPanel = installLibraryPanel({
+          onRead: readLibraryBook,
+          onOpen() {
+            ++readerRequest; reader?.close();
+            if (detail.open) detail.close();
+            walk.clearInput(); picking.clear(); rig.settle();
+            libraryControls = rig.controls.enabled; rig.controls.enabled = false;
+            loop?.setActive(false);
+          },
+          onClose() {
+            rig.controls.enabled = libraryControls; walk.clearInput();
+            loop?.setActive(!document.hidden); resize();
+          },
+        });
+        return libraryPanel;
+      });
+      const panel = await libraryLoading;
+      if (previewId) await panel.preview(previewId); else await panel.open();
+    } catch (error) {
+      libraryLoading = null;
+      announce(error instanceof Error ? error.message : '书库模块加载失败，请重试。');
+    }
+  }
+  $('#library-toggle').addEventListener('click', () => { void openLibrary(); });
   readButton.addEventListener('click', async () => {
-    const record = CATALOG[selected], artifact = world.artifacts[selected];
+    const record = EXHIBITS[selected], artifact = world.artifacts[selected];
     const source = record?.document;
     if (!source) return;
     const request = ++readerRequest;
@@ -133,8 +183,8 @@ function start() {
     try {
       const { createReader } = await import('./reader');
       if (request !== readerRequest || !detail.open) return;
-      reader ??= createReader({ renderer, camera, controls: rig.controls, invalidate, onClose: () => { picking.clear(); resize(); } });
-      picking.clear(); rig.settle(); reader.open(source, readButton, { texture: artifact.coverTexture, color: record.color }); resize();
+      const activeReader = readerInstance(createReader);
+      picking.clear(); rig.settle(); activeReader.open(source, readButton, { texture: artifact.coverTexture, color: record.color }); resize();
     } catch {
       if (request === readerRequest) {
         $('#document-note').textContent = '阅读模块加载失败，请重试。';
@@ -143,7 +193,7 @@ function start() {
     } finally { readButton.disabled = false; }
   });
   $('#close-detail').addEventListener('click', () => detail.close());
-  $('#next-book').addEventListener('click', () => showBook((selected + 1) % CATALOG.length));
+  $('#next-book').addEventListener('click', () => showBook((selected + 1) % EXHIBITS.length));
   detail.addEventListener('close', () => {
     if (detail.open) return;
     ++readerRequest; reader?.close();
@@ -179,6 +229,7 @@ function start() {
   const layout = installLayoutControls({ resize, invalidate });
 
   document.addEventListener('keydown', event => {
+    if (libraryPanel?.active) return;
     if (reader?.active) { reader.keydown(event); return; }
     if (event.key === 'Escape' && detail.open) { detail.close(); return; }
     if (walk.keydown(event)) return;
@@ -219,7 +270,7 @@ function start() {
     return moved || cameraChanged || readingMoved || characterMoved || followChanged || walkingInput;
   } });
   const observer = new ResizeObserver(resize); observer.observe(viewport);
-  document.addEventListener('visibilitychange', () => { walk.clearInput(); loop!.setActive(!document.hidden); });
+  document.addEventListener('visibilitychange', () => { walk.clearInput(); loop!.setActive(!document.hidden && !libraryPanel?.active); });
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault(); loop!.setActive(false); $('#error').hidden = false;
     $('#error').textContent = '浏览器暂停了图形上下文。请刷新页面以重新打开档案馆。';
@@ -228,9 +279,11 @@ function start() {
     if (event.persisted) { loop!.setActive(false); return; }
     observer.disconnect(); reader?.dispose(); loop!.dispose(); post.dispose(); rig.dispose(); world.dispose(); renderer.dispose();
   }, { once: true });
-  addEventListener('pageshow', event => { if (event.persisted) loop!.setActive(!document.hidden); });
+  addEventListener('pageshow', event => { if (event.persisted) loop!.setActive(!document.hidden && !libraryPanel?.active); });
   updateMotionControl(); document.documentElement.dataset.lighting = 'night'; layout.setSidebar(true);
   view('overview'); resize(); loop.setActive(!document.hidden);
+  const previewId = new URLSearchParams(location.search).get('book');
+  if (previewId) void openLibrary(previewId);
 }
 
 try { installMusicPlayer(); }

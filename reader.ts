@@ -12,6 +12,8 @@ type PreparedPages = { owner: PdfPages; next: (PageTexture | null)[]; target: nu
 type ReadingCover = { texture: THREE.Texture; color: string };
 type Gesture = { id: number; x: number; y: number; kind: 'pending' | 'turn' | 'pan'; direction: number; progress: number; panX: number; panY: number; released: boolean };
 
+const documentUrl = (path: string) => new URL(path, new URL(import.meta.env.BASE_URL, location.href)).href;
+
 /** A separate reading root, not a second renderer/camera/render loop. */
 export function createReader({ renderer, camera, controls, invalidate, onClose }: {
   renderer: THREE.WebGLRenderer; camera: THREE.PerspectiveCamera; controls: OrbitControls;
@@ -372,11 +374,14 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
 
   function open(documentSource: ReadingDocument, trigger?: HTMLElement | null, artwork?: ReadingCover) {
     const focus = trigger ?? snapshot?.focus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    close(); source = documentSource; cover = artwork ?? cover; active = true; zoom = 1; total = 0; anchor = 1; aspect = 1; rasterWidth = 0;
+    close(); source = documentSource; cover = artwork ?? null; active = true; zoom = 1; total = 0; anchor = 1; aspect = 1; rasterWidth = 0;
     entranceWanted = !reducedMotion.matches; bindingWidth = 0; viewportSize = ''; failedTarget = null;
-    if (cover) {
-      clothMaterial.color.set('#0e2631').lerp(new THREE.Color(cover.color), 0.18);
-      for (const leaf of leaves) { leaf.jacket.material.map = cover.texture; leaf.jacket.material.needsUpdate = true; }
+    clothMaterial.color.set(cover ? '#0e2631' : '#17353e');
+    if (cover) clothMaterial.color.lerp(new THREE.Color(cover.color), 0.18);
+    for (const leaf of leaves) {
+      leaf.jacket.material.map = cover?.texture ?? null;
+      leaf.jacket.material.color.set(cover ? '#ffffff' : '#17353e');
+      leaf.jacket.material.needsUpdate = true;
     }
     const request = ++generation;
     snapshot = { position: camera.position.clone(), target: controls.target.clone(), enabled: controls.enabled,
@@ -386,9 +391,10 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     panel.hidden = false; document.documentElement.dataset.reading = 'true';
     element('reader-title').textContent = source.title; element('reader-credit').textContent = source.attribution;
     element('reader-credit').title = source.attribution;
-    element<HTMLAnchorElement>('reader-original').href = `${import.meta.env.BASE_URL}${source.file}`;
+    element<HTMLAnchorElement>('reader-original').href = documentUrl(source.file);
     element<HTMLAnchorElement>('reader-source').href = source.sourceUrl;
-    element<HTMLAnchorElement>('reader-rights').href = `${import.meta.env.BASE_URL}${source.licenseEvidence}`;
+    element('reader-source').hidden = !source.sourceUrl;
+    element<HTMLAnchorElement>('reader-rights').href = documentUrl(source.licenseEvidence);
     element('reader-page').textContent = '页数读取中'; element('reader-resource').textContent = '尚未分配页面纹理';
     element<HTMLSelectElement>('reader-zoom').value = '1'; element<HTMLSelectElement>('reader-layout').value = 'auto';
     element<HTMLInputElement>('reader-pan-x').value = '0'; element<HTMLInputElement>('reader-pan-y').value = '100';
@@ -400,7 +406,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
       try {
         await retirement;
         if (!active || request !== generation) return;
-        const owner = new PdfPages(`${import.meta.env.BASE_URL}${documentSource.file}`, renderer.capabilities.maxTextureSize, () => {
+        const owner = new PdfPages(documentUrl(documentSource.file), renderer.capabilities.maxTextureSize, () => {
           if (pages === owner) syncStats(owner);
         });
         pages = owner;

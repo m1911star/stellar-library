@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { $ } from './dom';
-import { CATALOG } from './scene';
+import { EXHIBITS } from './exhibits';
 
 /** Click-to-open and hover hints for the six artifacts, ignoring books hidden behind an opaque deck or shelf backing. */
 export function createPicking({ canvas, camera, world, blocked, onPick }: {
@@ -47,7 +47,7 @@ export function createPicking({ canvas, camera, world, blocked, onPick }: {
     lastHover = performance.now(); const index = pick(event);
     canvas.style.cursor = index === null ? 'grab' : 'pointer'; hint.hidden = index === null;
     if (index !== null) {
-      const rect = canvas.getBoundingClientRect(); hint.textContent = `查看 · ${CATALOG[index].title}`;
+      const rect = canvas.getBoundingClientRect(); hint.textContent = `查看 · ${EXHIBITS[index].title}`;
       hint.style.left = `${Math.min(rect.width - 170, event.clientX - rect.left + 16)}px`;
       hint.style.top = `${Math.max(8, event.clientY - rect.top - 36)}px`;
     }

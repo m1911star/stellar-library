@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { $, announce, caption } from './dom';
-import { CATALOG } from './scene';
+import { EXHIBITS } from './exhibits';
 import type { createCameraRig } from './rigs/camera-orbit-follow';
 import type { createCharacters } from './characters';
 
@@ -36,7 +36,7 @@ export function createWalkMode({ camera, canvas, rig, characters, detail, views,
     const next = active && !blocked() ? state.nearestArtifact : -1;
     if (next === nearbyArtifact) return;
     nearbyArtifact = next; interact.hidden = next < 0;
-    $('#walk-status').textContent = next < 0 ? `${state.zone.label} · 移动并用光梯切换区域。` : `已接近《${CATALOG[next].title}》，按 E 或点按查看。`;
+    $('#walk-status').textContent = next < 0 ? `${state.zone.label} · 移动并用光梯切换区域。` : `已接近《${EXHIBITS[next].title}》，按 E 或点按查看。`;
   }
   /** Force the next refreshNearby() to rewrite the HUD even when the nearest artifact is unchanged. */
   function staleNearby() { nearbyArtifact = -2; }
