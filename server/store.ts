@@ -1,0 +1,471 @@
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type {
+  BookPage,
+  BookQuery,
+  ImportJob,
+  ImportPage,
+  LibraryBook,
+  LibraryMetadata,
+} from '../library-contract.ts';
+
+type SqlRow = Record<string, string | number | bigint | null | Uint8Array>;
+
+export type StoredVersion = {
+  id: string;
+  bookId: string;
+  sha256: string;
+  filename: string;
+  bytes: number;
+  pageCount: number;
+  textAvailable: boolean;
+};
+
+export type RecoveryImport = {
+  id: string;
+  status: ImportJob['status'];
+  incomingComplete: boolean;
+};
+
+export type StoredImportInput = {
+  id: string;
+  filename: string;
+  bytes: number;
+  sha256: string;
+};
+
+export type ProcessedDocument = {
+  sha256: string;
+  filename: string;
+  bytes: number;
+  pageCount: number;
+  textAvailable: boolean;
+  metadata: LibraryMetadata;
+};
+
+const BOOK_SELECT = `
+  SELECT b.id, b.title, b.author, b.description, b.language, b.category,
+         b.collection, b.source_url, b.license, b.published, b.added_at,
+         b.updated_at, v.id AS version_id, v.filename, v.bytes, v.page_count,
+         v.sha256, v.text_available
+    FROM books b
+    JOIN versions v ON v.id = b.current_version_id`;
+
+function text(row: SqlRow, key: string): string {
+  const value = row[key];
+  return typeof value === 'string' ? value : '';
+}
+
+function number(row: SqlRow, key: string): number {
+  const value = row[key];
+  return typeof value === 'bigint' ? Number(value) : typeof value === 'number' ? value : 0;
+}
+
+function bookFromRow(row: SqlRow): LibraryBook {
+  const id = text(row, 'id');
+  const versionId = text(row, 'version_id');
+  return {
+    id,
+    title: text(row, 'title'),
+    author: text(row, 'author'),
+    description: text(row, 'description'),
+    language: text(row, 'language'),
+    category: text(row, 'category'),
+    collection: text(row, 'collection'),
+    sourceUrl: text(row, 'source_url'),
+    license: text(row, 'license'),
+    published: number(row, 'published') === 1,
+    addedAt: text(row, 'added_at'),
+    updatedAt: text(row, 'updated_at'),
+    versionId,
+    filename: text(row, 'filename'),
+    bytes: number(row, 'bytes'),
+    pageCount: number(row, 'page_count'),
+    sha256: text(row, 'sha256'),
+    fileUrl: `/api/books/${id}/file?version=${versionId}`,
+    coverUrl: `/api/books/${id}/cover?version=${versionId}`,
+    rightsUrl: `/api/books/${id}/rights`,
+    textAvailable: number(row, 'text_available') === 1,
+  };
+}
+
+function importFromRow(row: SqlRow): ImportJob {
+  const status = text(row, 'status') as ImportJob['status'];
+  const complete = number(row, 'incoming_complete') === 1;
+  return {
+    id: text(row, 'id'),
+    filename: text(row, 'filename'),
+    bytes: number(row, 'expected_bytes'),
+    status,
+    bookId: row.book_id === null ? null : text(row, 'book_id'),
+    duplicateBookId: row.duplicate_book_id === null ? null : text(row, 'duplicate_book_id'),
+    error: row.error === null ? null : text(row, 'error'),
+    createdAt: text(row, 'created_at'),
+    updatedAt: text(row, 'updated_at'),
+    canRetry: status === 'failed' && complete,
+  };
+}
+
+function escapeLike(value: string): string {
+  return value.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_');
+}
+
+export class LibraryStore {
+  readonly #db: DatabaseSync;
+  #closed = false;
+
+  constructor(databasePath: string) {
+    this.#db = new DatabaseSync(databasePath, {
+      enableForeignKeyConstraints: true,
+      enableDoubleQuotedStringLiterals: false,
+      allowExtension: false,
+      timeout: 5_000,
+    });
+    this.#db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA synchronous = FULL;
+      CREATE TABLE IF NOT EXISTS books (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        author TEXT NOT NULL,
+        description TEXT NOT NULL,
+        language TEXT NOT NULL,
+        category TEXT NOT NULL,
+        collection TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        license TEXT NOT NULL,
+        published INTEGER NOT NULL CHECK (published IN (0, 1)),
+        added_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        current_version_id TEXT NOT NULL UNIQUE
+          REFERENCES versions(id) DEFERRABLE INITIALLY DEFERRED
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS versions (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        sha256 TEXT NOT NULL UNIQUE,
+        filename TEXT NOT NULL,
+        bytes INTEGER NOT NULL CHECK (bytes > 0),
+        page_count INTEGER NOT NULL CHECK (page_count > 0),
+        text_available INTEGER NOT NULL CHECK (text_available IN (0, 1)),
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS versions_book_id ON versions(book_id);
+      CREATE TABLE IF NOT EXISTS imports (
+        id TEXT PRIMARY KEY,
+        filename TEXT NOT NULL,
+        expected_bytes INTEGER NOT NULL CHECK (expected_bytes > 0),
+        actual_bytes INTEGER,
+        sha256 TEXT,
+        status TEXT NOT NULL CHECK (status IN
+          ('uploading', 'queued', 'processing', 'ready', 'failed', 'duplicate')),
+        book_id TEXT REFERENCES books(id),
+        duplicate_book_id TEXT REFERENCES books(id),
+        error TEXT,
+        incoming_complete INTEGER NOT NULL CHECK (incoming_complete IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS imports_created_at ON imports(created_at DESC, id);
+    `);
+  }
+
+  #prepare(sql: string): StatementSync {
+    if (this.#closed) throw new Error('Library database is closed');
+    return this.#db.prepare(sql);
+  }
+
+  #transaction<T>(operation: () => T): T {
+    this.#db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = operation();
+      this.#db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.#db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  getBook(id: string): LibraryBook | undefined {
+    const row = this.#prepare(`${BOOK_SELECT} WHERE b.id = ?`).get(id) as SqlRow | undefined;
+    return row === undefined ? undefined : bookFromRow(row);
+  }
+
+  getVersion(bookId: string, versionId?: string): StoredVersion | undefined {
+    const row = versionId === undefined
+      ? this.#prepare(`
+          SELECT v.id, v.book_id, v.sha256, v.filename, v.bytes, v.page_count, v.text_available
+            FROM books b JOIN versions v ON v.id = b.current_version_id
+           WHERE b.id = ?`).get(bookId) as SqlRow | undefined
+      : this.#prepare(`
+          SELECT id, book_id, sha256, filename, bytes, page_count, text_available
+            FROM versions WHERE id = ? AND book_id = ?`).get(versionId, bookId) as SqlRow | undefined;
+    if (row === undefined) return undefined;
+    return {
+      id: text(row, 'id'),
+      bookId: text(row, 'book_id'),
+      sha256: text(row, 'sha256'),
+      filename: text(row, 'filename'),
+      bytes: number(row, 'bytes'),
+      pageCount: number(row, 'page_count'),
+      textAvailable: number(row, 'text_available') === 1,
+    };
+  }
+
+  findBookBySha256(sha256: string): string | undefined {
+    const row = this.#prepare('SELECT book_id FROM versions WHERE sha256 = ?').get(sha256) as SqlRow | undefined;
+    return row === undefined ? undefined : text(row, 'book_id');
+  }
+
+  listBooks(query: Required<BookQuery>): BookPage {
+    const clauses: string[] = [];
+    const parameters: Array<string | number> = [];
+    if (query.published !== 'all') {
+      clauses.push('b.published = ?');
+      parameters.push(query.published === 'true' ? 1 : 0);
+    }
+    if (query.collection !== '') {
+      clauses.push('b.collection = ?');
+      parameters.push(query.collection);
+    }
+    if (query.q !== '') {
+      const pattern = `%${escapeLike(query.q)}%`;
+      clauses.push(`(
+        b.title LIKE ? ESCAPE '\\' OR b.author LIKE ? ESCAPE '\\' OR
+        b.description LIKE ? ESCAPE '\\' OR b.category LIKE ? ESCAPE '\\' OR
+        b.collection LIKE ? ESCAPE '\\')`);
+      parameters.push(pattern, pattern, pattern, pattern, pattern);
+    }
+    const where = clauses.length === 0 ? '' : ` WHERE ${clauses.join(' AND ')}`;
+    const totalRow = this.#prepare(`SELECT COUNT(*) AS total FROM books b${where}`).get(...parameters) as SqlRow;
+    const offset = (query.page - 1) * query.pageSize;
+    const rows = this.#prepare(`${BOOK_SELECT}${where}
+      ORDER BY b.added_at DESC, b.id ASC LIMIT ? OFFSET ?`)
+      .all(...parameters, query.pageSize, offset) as SqlRow[];
+
+    const collectionParameters: number[] = [];
+    const collectionWhere = query.published === 'all' ? '' : ' AND published = ?';
+    if (query.published !== 'all') collectionParameters.push(query.published === 'true' ? 1 : 0);
+    const collections = (this.#prepare(`
+      SELECT DISTINCT collection FROM books
+       WHERE collection <> ''${collectionWhere}
+       ORDER BY collection COLLATE NOCASE ASC, collection ASC`)
+      .all(...collectionParameters) as SqlRow[]).map(row => text(row, 'collection'));
+
+    return {
+      items: rows.map(bookFromRow),
+      total: number(totalRow, 'total'),
+      page: query.page,
+      pageSize: query.pageSize,
+      collections,
+    };
+  }
+
+  updateBook(id: string, metadata: LibraryMetadata, published: boolean): LibraryBook | undefined {
+    const now = new Date().toISOString();
+    const result = this.#prepare(`
+      UPDATE books SET title = ?, author = ?, description = ?, language = ?, category = ?,
+        collection = ?, source_url = ?, license = ?, published = ?, updated_at = ?
+      WHERE id = ?`).run(
+        metadata.title,
+        metadata.author,
+        metadata.description,
+        metadata.language,
+        metadata.category,
+        metadata.collection,
+        metadata.sourceUrl,
+        metadata.license,
+        published ? 1 : 0,
+        now,
+        id,
+      );
+    return Number(result.changes) === 0 ? undefined : this.getBook(id);
+  }
+
+  createImport(filename: string, bytes: number, bookId?: string): ImportJob {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.#prepare(`
+      INSERT INTO imports (
+        id, filename, expected_bytes, actual_bytes, sha256, status, book_id,
+        duplicate_book_id, error, incoming_complete, created_at, updated_at
+      ) VALUES (?, ?, ?, NULL, NULL, 'uploading', ?, NULL, NULL, 0, ?, ?)`)
+      .run(id, filename, bytes, bookId ?? null, now, now);
+    return this.getImport(id)!;
+  }
+
+  getImport(id: string): ImportJob | undefined {
+    const row = this.#prepare('SELECT * FROM imports WHERE id = ?').get(id) as SqlRow | undefined;
+    return row === undefined ? undefined : importFromRow(row);
+  }
+
+  listImports(page: number, pageSize: number): ImportPage {
+    const totalRow = this.#prepare('SELECT COUNT(*) AS total FROM imports').get() as SqlRow;
+    const rows = this.#prepare(`
+      SELECT * FROM imports ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`)
+      .all(pageSize, (page - 1) * pageSize) as SqlRow[];
+    return {
+      items: rows.map(importFromRow),
+      total: number(totalRow, 'total'),
+      page,
+      pageSize,
+    };
+  }
+
+  getProcessingInput(id: string): StoredImportInput | undefined {
+    const row = this.#prepare(`
+      SELECT id, filename, actual_bytes, sha256 FROM imports
+      WHERE id = ? AND status = 'processing' AND incoming_complete = 1`)
+      .get(id) as SqlRow | undefined;
+    if (row === undefined || row.sha256 === null || row.actual_bytes === null) return undefined;
+    return {
+      id: text(row, 'id'),
+      filename: text(row, 'filename'),
+      bytes: number(row, 'actual_bytes'),
+      sha256: text(row, 'sha256'),
+    };
+  }
+
+  completeUpload(id: string, sha256: string, actualBytes: number): ImportJob | undefined {
+    const now = new Date().toISOString();
+    const result = this.#prepare(`
+      UPDATE imports SET actual_bytes = ?, sha256 = ?, status = 'queued',
+        incoming_complete = 1, error = NULL, updated_at = ?
+      WHERE id = ? AND status = 'uploading'`)
+      .run(actualBytes, sha256, now, id);
+    return Number(result.changes) === 0 ? undefined : this.getImport(id);
+  }
+
+  failUpload(id: string, message: string): ImportJob | undefined {
+    const now = new Date().toISOString();
+    const result = this.#prepare(`
+      UPDATE imports SET status = 'failed', error = ?, incoming_complete = 0, updated_at = ?
+      WHERE id = ? AND status = 'uploading'`).run(message, now, id);
+    return Number(result.changes) === 0 ? undefined : this.getImport(id);
+  }
+
+  markDuplicate(id: string, bookId: string): ImportJob | undefined {
+    const now = new Date().toISOString();
+    const result = this.#prepare(`
+      UPDATE imports SET status = 'duplicate', duplicate_book_id = ?, error = NULL,
+        incoming_complete = 0, updated_at = ?
+      WHERE id = ? AND status IN ('queued', 'processing')`).run(bookId, now, id);
+    return Number(result.changes) === 0 ? undefined : this.getImport(id);
+  }
+
+  markProcessing(id: string): boolean {
+    const result = this.#prepare(`
+      UPDATE imports SET status = 'processing', error = NULL, updated_at = ?
+      WHERE id = ? AND status = 'queued'`).run(new Date().toISOString(), id);
+    return Number(result.changes) === 1;
+  }
+
+  failProcessing(id: string, message: string): ImportJob | undefined {
+    const result = this.#prepare(`
+      UPDATE imports SET status = 'failed', error = ?, updated_at = ?
+      WHERE id = ? AND status = 'processing'`).run(message, new Date().toISOString(), id);
+    return Number(result.changes) === 0 ? undefined : this.getImport(id);
+  }
+
+  finishProcessing(id: string, document: ProcessedDocument): ImportJob {
+    return this.#transaction(() => {
+      const importRow = this.#prepare(`
+        SELECT * FROM imports WHERE id = ? AND status = 'processing'`).get(id) as SqlRow | undefined;
+      if (importRow === undefined) throw new Error('Import is no longer processing');
+      const now = new Date().toISOString();
+      const requestedBookId = importRow.book_id === null ? undefined : text(importRow, 'book_id');
+      const bookId = requestedBookId ?? randomUUID();
+      const versionId = randomUUID();
+
+      if (requestedBookId === undefined) {
+        this.#prepare(`
+          INSERT INTO books (
+            id, title, author, description, language, category, collection,
+            source_url, license, published, added_at, updated_at, current_version_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`)
+          .run(
+            bookId,
+            document.metadata.title,
+            document.metadata.author,
+            document.metadata.description,
+            document.metadata.language,
+            document.metadata.category,
+            document.metadata.collection,
+            document.metadata.sourceUrl,
+            document.metadata.license,
+            now,
+            now,
+            versionId,
+          );
+      }
+
+      this.#prepare(`
+        INSERT INTO versions (
+          id, book_id, sha256, filename, bytes, page_count, text_available, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(
+          versionId,
+          bookId,
+          document.sha256,
+          document.filename,
+          document.bytes,
+          document.pageCount,
+          document.textAvailable ? 1 : 0,
+          now,
+        );
+
+      if (requestedBookId !== undefined) {
+        const switched = this.#prepare(`
+          UPDATE books SET current_version_id = ?, updated_at = ? WHERE id = ?`)
+          .run(versionId, now, requestedBookId);
+        if (Number(switched.changes) !== 1) throw new Error('Replacement book no longer exists');
+      }
+
+      this.#prepare(`
+        UPDATE imports SET status = 'ready', book_id = ?, duplicate_book_id = NULL,
+          error = NULL, incoming_complete = 0, updated_at = ? WHERE id = ?`)
+        .run(bookId, now, id);
+      return this.getImport(id)!;
+    });
+  }
+
+  retryImport(id: string): ImportJob | undefined {
+    const result = this.#prepare(`
+      UPDATE imports SET status = 'queued', error = NULL, updated_at = ?
+      WHERE id = ? AND status = 'failed' AND incoming_complete = 1`)
+      .run(new Date().toISOString(), id);
+    return Number(result.changes) === 0 ? undefined : this.getImport(id);
+  }
+
+  recoveryImports(): RecoveryImport[] {
+    return (this.#prepare('SELECT id, status, incoming_complete FROM imports').all() as SqlRow[])
+      .map(row => ({
+        id: text(row, 'id'),
+        status: text(row, 'status') as ImportJob['status'],
+        incomingComplete: number(row, 'incoming_complete') === 1,
+      }));
+  }
+
+  recoverQueued(id: string): void {
+    this.#prepare(`
+      UPDATE imports SET status = 'queued', error = NULL, updated_at = ?
+      WHERE id = ? AND status IN ('queued', 'processing')`)
+      .run(new Date().toISOString(), id);
+  }
+
+  recoverFailed(id: string, message: string, retainIncoming: boolean): void {
+    this.#prepare(`
+      UPDATE imports SET status = 'failed', error = ?, incoming_complete = ?, updated_at = ?
+      WHERE id = ? AND status IN ('uploading', 'queued', 'processing', 'failed')`)
+      .run(message, retainIncoming ? 1 : 0, new Date().toISOString(), id);
+  }
+
+  close(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#db.close();
+  }
+}
+

@@ -3,19 +3,25 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node scripts/copy-pdf-assets.mjs && vite --host 127.0.0.1 --port 4178 --strictPort",
+    "dev": "node scripts/copy-pdf-assets.mjs && node server/main.ts --dev",
     "build": "node scripts/copy-pdf-assets.mjs && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4178 --strictPort",
     "test": "python3 tests/check_scene.py",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
+    "start": "node server/main.ts",
+    "test:library": "node --test tests/library.test.ts"
   },
-  "engines": { "node": ">=22.13.0" },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "dependencies": {
+    "@napi-rs/canvas": "1.0.1",
     "pdfjs-dist": "6.3.289",
     "postprocessing": "6.39.4",
     "three": "0.180.0"
   },
   "devDependencies": {
+    "@types/node": "24.12.0",
     "@types/three": "0.180.0",
     "typescript": "7.0.2",
     "vite": "8.3.0"

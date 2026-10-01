@@ -1,0 +1,574 @@
+import { createHash } from 'node:crypto';
+import {
+  constants as fsConstants,
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import type {
+  BookPage,
+  BookQuery,
+  BookUpdate,
+  ImportJob,
+  ImportPage,
+  ImportRequest,
+  LibraryBook,
+  LibraryMetadata,
+} from '../library-contract.ts';
+import { startPdfWorker, type PdfWorkerHandle } from './pdf-worker.ts';
+import { LibraryStore, type ProcessedDocument, type StoredVersion } from './store.ts';
+
+export const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+const WORKER_TIMEOUT_MS = 2 * 60 * 1_000;
+const UUID_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:pdf|part)$/i;
+
+const METADATA_LIMITS: Record<keyof LibraryMetadata, number> = {
+  title: 500,
+  author: 500,
+  description: 10_000,
+  language: 100,
+  category: 200,
+  collection: 200,
+  sourceUrl: 2_048,
+  license: 5_000,
+};
+const UPDATE_KEYS = new Set<string>([...Object.keys(METADATA_LIMITS), 'published']);
+
+export class LibraryError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'LibraryError';
+    this.status = status;
+  }
+}
+
+export type LibraryFileResource = {
+  path: string;
+  bytes: number;
+  version: StoredVersion;
+};
+
+function isMissing(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    const value = await lstat(path);
+    return value.isFile();
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
+async function syncFile(path: string): Promise<void> {
+  const handle = await open(path, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+async function writeAll(file: Awaited<ReturnType<typeof open>>, chunk: Buffer): Promise<void> {
+  let offset = 0;
+  while (offset < chunk.byteLength) {
+    const { bytesWritten } = await file.write(chunk, offset, chunk.byteLength - offset, null);
+    if (bytesWritten === 0) throw new Error('Upload write made no progress');
+    offset += bytesWritten;
+  }
+}
+
+async function syncDirectory(path: string): Promise<void> {
+  try {
+    const handle = await open(path, 'r');
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    // Some filesystems do not support directory fsync; file fsync and rename still apply.
+  }
+}
+
+async function atomicWrite(path: string, data: Uint8Array | string, jobId: string): Promise<void> {
+  const temporary = `${path}.${jobId}.tmp`;
+  try {
+    await writeFile(temporary, data, { flag: 'wx', mode: 0o600 });
+    await syncFile(temporary);
+    await rename(temporary, path);
+    await syncDirectory(resolve(path, '..'));
+  } catch (error) {
+    await unlink(temporary).catch(() => undefined);
+    throw error;
+  }
+}
+
+function cleanInitialMetadata(value: string, maximum: number): string {
+  return value.replaceAll('\0', '').trim().slice(0, maximum);
+}
+
+function validateMetadataUpdate(update: unknown, current: LibraryBook): { metadata: LibraryMetadata; published: boolean } {
+  if (typeof update !== 'object' || update === null || Array.isArray(update)) {
+    throw new LibraryError(400, 'Book update must be a JSON object');
+  }
+  const record = update as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!UPDATE_KEYS.has(key)) throw new LibraryError(400, `Unknown book field: ${key}`);
+  }
+  const metadata: LibraryMetadata = {
+    title: current.title,
+    author: current.author,
+    description: current.description,
+    language: current.language,
+    category: current.category,
+    collection: current.collection,
+    sourceUrl: current.sourceUrl,
+    license: current.license,
+  };
+  for (const key of Object.keys(METADATA_LIMITS) as Array<keyof LibraryMetadata>) {
+    if (!(key in record)) continue;
+    const value = record[key];
+    if (typeof value !== 'string') throw new LibraryError(400, `${key} must be a string`);
+    if (value.length > METADATA_LIMITS[key]) {
+      throw new LibraryError(400, `${key} exceeds the ${METADATA_LIMITS[key]}-character limit`);
+    }
+    if (value.includes('\0')) throw new LibraryError(400, `${key} contains an invalid character`);
+    metadata[key] = value.trim();
+  }
+  if (metadata.title === '') throw new LibraryError(400, 'title cannot be empty');
+  if (metadata.sourceUrl !== '') {
+    let source: URL;
+    try {
+      source = new URL(metadata.sourceUrl);
+    } catch {
+      throw new LibraryError(400, 'sourceUrl must be an HTTP(S) URL');
+    }
+    if (!['http:', 'https:'].includes(source.protocol) || source.username !== '' || source.password !== '') {
+      throw new LibraryError(400, 'sourceUrl must be an HTTP(S) URL without credentials');
+    }
+    if (source.href.length > METADATA_LIMITS.sourceUrl) {
+      throw new LibraryError(400, `sourceUrl exceeds the ${METADATA_LIMITS.sourceUrl}-character limit`);
+    }
+    metadata.sourceUrl = source.href;
+  }
+  let published = current.published;
+  if ('published' in record) {
+    if (typeof record.published !== 'boolean') throw new LibraryError(400, 'published must be a boolean');
+    published = record.published;
+  }
+  return { metadata, published };
+}
+
+function validateImportRequest(value: unknown): ImportRequest {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new LibraryError(400, 'Import request must be a JSON object');
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!['filename', 'bytes', 'bookId'].includes(key)) throw new LibraryError(400, `Unknown import field: ${key}`);
+  }
+  if (typeof record.filename !== 'string') throw new LibraryError(400, 'filename must be a string');
+  const filename = record.filename.normalize('NFC');
+  if (
+    filename.length < 5 || filename.length > 255 ||
+    !filename.toLowerCase().endsWith('.pdf') ||
+    filename.includes('/') || filename.includes('\\') ||
+    /[\u0000-\u001f\u007f]/u.test(filename) ||
+    basename(filename, '.pdf').trim() === ''
+  ) {
+    throw new LibraryError(400, 'filename must be a plain PDF filename');
+  }
+  if (!Number.isSafeInteger(record.bytes) || (record.bytes as number) < 1) {
+    throw new LibraryError(400, 'bytes must be a positive integer');
+  }
+  if ((record.bytes as number) > MAX_UPLOAD_BYTES) {
+    throw new LibraryError(413, `PDF exceeds the ${MAX_UPLOAD_BYTES}-byte upload limit`);
+  }
+  if (record.bookId !== undefined && (typeof record.bookId !== 'string' || record.bookId === '')) {
+    throw new LibraryError(400, 'bookId must be a non-empty string');
+  }
+  return {
+    filename,
+    bytes: record.bytes as number,
+    ...(record.bookId === undefined ? {} : { bookId: record.bookId as string }),
+  };
+}
+
+function safeWorkerError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (
+    message.startsWith('PDF ') ||
+    message.startsWith('Import processing timed out') ||
+    message.startsWith('PDF worker ')
+  ) return message.slice(0, 500);
+  return 'Import processing failed while storing the derived document';
+}
+
+export class LocalLibrary {
+  readonly dataDirectory: string;
+  readonly #incomingDirectory: string;
+  readonly #objectsDirectory: string;
+  readonly #derivedDirectory: string;
+  readonly #store: LibraryStore;
+  readonly #queue: string[] = [];
+  readonly #queued = new Set<string>();
+  #pumpPromise: Promise<void> | undefined;
+  #activeWorker: PdfWorkerHandle | undefined;
+  #closePromise: Promise<void> | undefined;
+  #closed = false;
+
+  private constructor(dataDirectory: string, store: LibraryStore) {
+    this.dataDirectory = dataDirectory;
+    this.#incomingDirectory = join(dataDirectory, 'incoming');
+    this.#objectsDirectory = join(dataDirectory, 'objects');
+    this.#derivedDirectory = join(dataDirectory, 'derived');
+    this.#store = store;
+  }
+
+  static async create(configuredDirectory: string): Promise<LocalLibrary> {
+    const dataDirectory = resolve(configuredDirectory);
+    await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
+    await Promise.all([
+      mkdir(join(dataDirectory, 'incoming'), { recursive: true, mode: 0o700 }),
+      mkdir(join(dataDirectory, 'objects'), { recursive: true, mode: 0o700 }),
+      mkdir(join(dataDirectory, 'derived'), { recursive: true, mode: 0o700 }),
+    ]);
+    const databasePath = join(dataDirectory, 'library.sqlite');
+    const store = new LibraryStore(databasePath);
+    await chmod(databasePath, 0o600).catch(() => undefined);
+    const library = new LocalLibrary(dataDirectory, store);
+    try {
+      await library.#recover();
+      return library;
+    } catch (error) {
+      await library.close();
+      throw error;
+    }
+  }
+
+  listBooks(query: Required<BookQuery>): BookPage {
+    return this.#store.listBooks(query);
+  }
+
+  getBook(id: string): LibraryBook {
+    const book = this.#store.getBook(id);
+    if (book === undefined) throw new LibraryError(404, 'Book not found');
+    return book;
+  }
+
+  updateBook(id: string, update: BookUpdate | unknown): LibraryBook {
+    const current = this.getBook(id);
+    const { metadata, published } = validateMetadataUpdate(update, current);
+    const updated = this.#store.updateBook(id, metadata, published);
+    if (updated === undefined) throw new LibraryError(404, 'Book not found');
+    return updated;
+  }
+
+  listImports(page: number, pageSize: number): ImportPage {
+    return this.#store.listImports(page, pageSize);
+  }
+
+  getImport(id: string): ImportJob {
+    const job = this.#store.getImport(id);
+    if (job === undefined) throw new LibraryError(404, 'Import not found');
+    return job;
+  }
+
+  createImport(request: ImportRequest | unknown): ImportJob {
+    if (this.#closed) throw new LibraryError(503, 'Library is closing');
+    const validated = validateImportRequest(request);
+    if (validated.bookId !== undefined && this.#store.getBook(validated.bookId) === undefined) {
+      throw new LibraryError(404, 'Replacement book not found');
+    }
+    return this.#store.createImport(validated.filename, validated.bytes, validated.bookId);
+  }
+
+  async upload(id: string, body: AsyncIterable<Uint8Array | string>): Promise<ImportJob> {
+    if (this.#closed) throw new LibraryError(503, 'Library is closing');
+    const job = this.getImport(id);
+    if (job.status !== 'uploading') throw new LibraryError(409, 'Import is not waiting for an upload');
+    const incomingPath = this.#incomingPath(id);
+    const temporaryPath = this.#partPath(id);
+    let file;
+    let bytes = 0;
+    const prefix = Buffer.alloc(5);
+    let prefixLength = 0;
+    const hash = createHash('sha256');
+    try {
+      file = await open(temporaryPath, 'wx', 0o600);
+      for await (const rawChunk of body) {
+        const chunk = typeof rawChunk === 'string'
+          ? Buffer.from(rawChunk)
+          : Buffer.isBuffer(rawChunk)
+            ? rawChunk
+            : Buffer.from(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength);
+        if (bytes + chunk.byteLength > MAX_UPLOAD_BYTES) {
+          throw new LibraryError(413, `PDF exceeds the ${MAX_UPLOAD_BYTES}-byte upload limit`);
+        }
+        if (bytes + chunk.byteLength > job.bytes) {
+          throw new LibraryError(400, 'Uploaded bytes exceed the declared length');
+        }
+        if (prefixLength < prefix.length) {
+          const copied = Math.min(prefix.length - prefixLength, chunk.byteLength);
+          chunk.copy(prefix, prefixLength, 0, copied);
+          prefixLength += copied;
+        }
+        await writeAll(file, chunk);
+        hash.update(chunk);
+        bytes += chunk.byteLength;
+      }
+      if (bytes !== job.bytes) throw new LibraryError(400, 'Uploaded bytes do not match the declared length');
+      if (prefixLength < 5 || prefix.toString('ascii') !== '%PDF-') {
+        throw new LibraryError(400, 'Uploaded file does not have a PDF header');
+      }
+      await file.sync();
+      await file.close();
+      file = undefined;
+      await rename(temporaryPath, incomingPath);
+      await syncDirectory(this.#incomingDirectory);
+    } catch (error) {
+      await file?.close().catch(() => undefined);
+      await unlink(temporaryPath).catch(() => undefined);
+      await unlink(incomingPath).catch(() => undefined);
+      const message = error instanceof LibraryError ? error.message : 'Upload could not be stored';
+      this.#store.failUpload(id, message);
+      if (error instanceof LibraryError) throw error;
+      throw new LibraryError(500, message);
+    }
+
+    const sha256 = hash.digest('hex');
+    const queued = this.#store.completeUpload(id, sha256, bytes);
+    if (queued === undefined) {
+      await unlink(incomingPath).catch(() => undefined);
+      throw new LibraryError(409, 'Import state changed during upload');
+    }
+    const existingBookId = this.#store.findBookBySha256(sha256);
+    if (existingBookId !== undefined) {
+      const duplicate = this.#store.markDuplicate(id, existingBookId)!;
+      await unlink(incomingPath).catch(() => undefined);
+      return duplicate;
+    }
+    this.#enqueue(id);
+    return queued;
+  }
+
+  async retry(id: string): Promise<ImportJob> {
+    if (this.#closed) throw new LibraryError(503, 'Library is closing');
+    const job = this.getImport(id);
+    if (job.status !== 'failed' || !job.canRetry) {
+      throw new LibraryError(409, 'Import cannot be retried in its current state');
+    }
+    if (!await exists(this.#incomingPath(id))) {
+      this.#store.recoverFailed(id, 'The retained upload is missing', false);
+      throw new LibraryError(409, 'The retained upload is missing');
+    }
+    const queued = this.#store.retryImport(id);
+    if (queued === undefined) throw new LibraryError(409, 'Import cannot be retried in its current state');
+    this.#enqueue(id);
+    return queued;
+  }
+
+  fileResource(bookId: string, versionId?: string): LibraryFileResource {
+    const version = this.#store.getVersion(bookId, versionId);
+    if (version === undefined) throw new LibraryError(404, 'Book version not found');
+    return {
+      path: join(this.#objectsDirectory, version.sha256, 'original.pdf'),
+      bytes: version.bytes,
+      version,
+    };
+  }
+
+  coverResource(bookId: string, versionId?: string): string {
+    const version = this.#store.getVersion(bookId, versionId);
+    if (version === undefined) throw new LibraryError(404, 'Book version not found');
+    return join(this.#derivedDirectory, version.sha256, 'cover.webp');
+  }
+
+  rightsText(bookId: string): string {
+    const book = this.getBook(bookId);
+    const source = book.sourceUrl === '' ? '未提供来源链接' : book.sourceUrl;
+    const license = book.license === '' ? '未提供许可说明' : book.license;
+    return [
+      book.title,
+      `来源：${source}`,
+      `许可：${license}`,
+      '本地上架仅表示在此个人书库中显示，不代表公开发布、分享或许可已经核验。',
+    ].join('\n');
+  }
+
+  close(): Promise<void> {
+    this.#closePromise ??= (async () => {
+      this.#closed = true;
+      this.#queue.length = 0;
+      this.#queued.clear();
+      await this.#activeWorker?.terminate().catch(() => undefined);
+      await this.#pumpPromise?.catch(() => undefined);
+      this.#store.close();
+    })();
+    return this.#closePromise;
+  }
+
+  #incomingPath(id: string): string {
+    return join(this.#incomingDirectory, `${id}.pdf`);
+  }
+
+  #partPath(id: string): string {
+    return join(this.#incomingDirectory, `${id}.part`);
+  }
+
+  async #recover(): Promise<void> {
+    const retained = new Set<string>();
+    const queue: string[] = [];
+    for (const job of this.#store.recoveryImports()) {
+      const incomingPath = this.#incomingPath(job.id);
+      const incomingExists = job.incomingComplete && await exists(incomingPath);
+      if ((job.status === 'queued' || job.status === 'processing') && incomingExists) {
+        this.#store.recoverQueued(job.id);
+        retained.add(`${job.id}.pdf`);
+        queue.push(job.id);
+      } else if (job.status === 'failed' && incomingExists) {
+        retained.add(`${job.id}.pdf`);
+      } else if (job.status === 'uploading') {
+        this.#store.recoverFailed(job.id, 'Upload was interrupted before completion', false);
+      } else if ((job.status === 'queued' || job.status === 'processing' || job.status === 'failed') && !incomingExists) {
+        this.#store.recoverFailed(job.id, 'The uploaded PDF is missing', false);
+      }
+    }
+
+    for (const entry of await readdir(this.#incomingDirectory, { withFileTypes: true })) {
+      if (!UUID_FILE.test(entry.name) || retained.has(entry.name)) continue;
+      if (entry.isFile() || entry.isSymbolicLink()) {
+        await unlink(join(this.#incomingDirectory, entry.name)).catch(() => undefined);
+      }
+    }
+    for (const id of queue) this.#enqueue(id);
+  }
+
+  #enqueue(id: string): void {
+    if (this.#closed || this.#queued.has(id)) return;
+    this.#queued.add(id);
+    this.#queue.push(id);
+    this.#ensurePump();
+  }
+
+  #ensurePump(): void {
+    if (this.#closed || this.#pumpPromise !== undefined || this.#queue.length === 0) return;
+    const running = this.#pump().catch(() => undefined);
+    this.#pumpPromise = running;
+    void running.finally(() => {
+      if (this.#pumpPromise === running) this.#pumpPromise = undefined;
+      this.#ensurePump();
+    });
+  }
+
+  async #pump(): Promise<void> {
+    while (!this.#closed) {
+      const id = this.#queue.shift();
+      if (id === undefined) return;
+      this.#queued.delete(id);
+      await this.#process(id);
+    }
+  }
+
+  async #process(id: string): Promise<void> {
+    if (!this.#store.markProcessing(id)) return;
+    const input = this.#store.getProcessingInput(id);
+    if (input === undefined) {
+      this.#store.failProcessing(id, 'Uploaded PDF metadata is incomplete');
+      return;
+    }
+    const incomingPath = this.#incomingPath(id);
+    const existingBookId = this.#store.findBookBySha256(input.sha256);
+    if (existingBookId !== undefined) {
+      this.#store.markDuplicate(id, existingBookId);
+      await unlink(incomingPath).catch(() => undefined);
+      return;
+    }
+
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      const worker = startPdfWorker(incomingPath);
+      this.#activeWorker = worker;
+      const timedOut = new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => {
+          void worker.terminate();
+          reject(new Error('Import processing timed out after two minutes'));
+        }, WORKER_TIMEOUT_MS);
+        timeout.unref();
+      });
+      const result = await Promise.race([worker.promise, timedOut]);
+      if (this.#closed) return;
+
+      const objectDirectory = join(this.#objectsDirectory, input.sha256);
+      const derivedDirectory = join(this.#derivedDirectory, input.sha256);
+      await Promise.all([
+        mkdir(objectDirectory, { recursive: true, mode: 0o700 }),
+        mkdir(derivedDirectory, { recursive: true, mode: 0o700 }),
+      ]);
+      const originalPath = join(objectDirectory, 'original.pdf');
+      if (!await exists(originalPath)) {
+        const temporaryOriginal = join(objectDirectory, `original.${id}.tmp`);
+        try {
+          await copyFile(incomingPath, temporaryOriginal, fsConstants.COPYFILE_EXCL);
+          await chmod(temporaryOriginal, 0o600);
+          await syncFile(temporaryOriginal);
+          await rename(temporaryOriginal, originalPath);
+          await syncDirectory(objectDirectory);
+        } catch (error) {
+          await unlink(temporaryOriginal).catch(() => undefined);
+          throw error;
+        }
+      } else {
+        const stored = await stat(originalPath);
+        if (!stored.isFile() || stored.size !== input.bytes) {
+          throw new Error('Content-addressed original is inconsistent');
+        }
+      }
+      await atomicWrite(join(derivedDirectory, 'cover.webp'), result.cover, id);
+      await atomicWrite(join(derivedDirectory, 'text.json'), result.textJson, id);
+      if (this.#closed) return;
+
+      const filenameTitle = input.filename.slice(0, -4).trim();
+      const metadata: LibraryMetadata = {
+        title: cleanInitialMetadata(result.metadata.title, METADATA_LIMITS.title) || filenameTitle,
+        author: cleanInitialMetadata(result.metadata.author, METADATA_LIMITS.author),
+        description: cleanInitialMetadata(result.metadata.description, METADATA_LIMITS.description),
+        language: cleanInitialMetadata(result.metadata.language, METADATA_LIMITS.language),
+        category: '',
+        collection: '',
+        sourceUrl: '',
+        license: '',
+      };
+      const document: ProcessedDocument = {
+        sha256: input.sha256,
+        filename: input.filename,
+        bytes: input.bytes,
+        pageCount: result.pageCount,
+        textAvailable: result.textAvailable,
+        metadata,
+      };
+      this.#store.finishProcessing(id, document);
+      await unlink(incomingPath).catch(() => undefined);
+    } catch (error) {
+      if (!this.#closed) this.#store.failProcessing(id, safeWorkerError(error));
+    } finally {
+      clearTimeout(timeout);
+      const worker = this.#activeWorker;
+      this.#activeWorker = undefined;
+      await worker?.terminate().catch(() => undefined);
+    }
+  }
+}

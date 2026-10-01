@@ -26,19 +26,30 @@
 
 ## 环境与安装
 
-- Node.js `>=22.13.0`（同时满足锁定 PDF.js 与 Vite 的要求），以及 npm；实际验证为 Node.js 24.14.1。
+- Node.js `>=24.0.0` 与 npm；本机服务使用 Node 原生 TypeScript 和 SQLite，实际验证为 Node.js 24.14.1。
 - 支持 WebGL 2 的现代浏览器，建议启用硬件加速。
 - Python 3、Python Playwright 1.60.0 和对应 Chromium **只在运行浏览器测试时需要**（见 `tests/requirements.txt`）。
-- 当前为纯前端静态项目，不需要数据库、账号系统或业务后端。
+- 个人书库使用本机 Node 服务、SQLite 和磁盘文件；无需外部数据库、云存储或账号。静态预览仅保留展陈与示例阅读，不包含个人书库 API。
 
 ```sh
 npm ci
 npm run dev
 ```
 
-访问 `http://127.0.0.1:4178`。开发与预览脚本都使用严格端口；端口被占用时会退出，不会自动换端口。
+访问 `http://127.0.0.1:4178`。本机服务只监听回环地址；端口占用时退出，不会自动换端口。可用 `PORT` 指定另一个端口。
 
 当前锁定版本：`three@0.180.0`、`postprocessing@6.39.4`、`vite@8.3.0`、`pdfjs-dist@6.3.289`、`typescript@7.0.2`、`@types/three@0.180.0`，以锁文件为准。开发/构建会从锁定的 PDF.js 包复制同源 CMap、字体和 WASM 支持文件。
+
+## 本机书库运行与存储
+
+生产运行使用 `npm run build && npm start`；`npm run preview` 是没有书库 API 的纯静态预览。开发运行 `npm run dev`，API 与 Vite 页面使用同一端口。
+
+书目、文档版本与导入任务持久化到 `~/.stellar-library/library.sqlite`；原件按 SHA-256 放在 `objects/`，封面和按页提取的文字放在 `derived/`，未完成或失败任务的原件在 `incoming/`。内容不写入 Git、`public/` 或 `dist/`。更改存储位置可设置绝对路径，例如 `STELLAR_DATA_DIR="$HOME/Documents/StellarLibrary" npm start`。
+
+新 PDF 默认草稿；上架仅表示在个人阅读目录中显示，不提供公开分享。原件保持不变，成功的新版本才切换当前版本；坏文件、新版本处理失败与重复文件各有独立任务结果。元数据搜索支持中文子串、集合过滤和分页，不是 OCR 或正文全文检索。
+
+本机 HTTP API 拒绝外部 Host/Origin，写操作需要本次服务会话令牌；这不等于抵御其他本机进程，也不提供磁盘加密。Node 24 的 `node:sqlite` 会输出实验性 API 提示，未屏蔽该提示。后端回归运行 `npm run test:library`。
+
 
 ## 当前操作
 

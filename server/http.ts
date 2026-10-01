@@ -1,0 +1,430 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
+import {
+  createServer as createNodeServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http';
+import { extname, resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import type { BookQuery } from '../library-contract.ts';
+import { LibraryError, LocalLibrary, MAX_UPLOAD_BYTES } from './library.ts';
+
+const JSON_BODY_LIMIT = 64 * 1024;
+const MIME_TYPES: Record<string, string> = {
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.mp3': 'audio/mpeg',
+  '.md': 'text/plain; charset=utf-8',
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.webp': 'image/webp',
+};
+
+type ParsedRange = { start: number; end: number } | 'invalid' | undefined;
+
+function sendJson(response: ServerResponse, status: number, value: unknown): void {
+  const serialized = JSON.stringify(value);
+  if (serialized === undefined) throw new Error('API response is not JSON serializable');
+  const body = Buffer.from(serialized);
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.byteLength,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  response.end(body);
+}
+
+function sendError(response: ServerResponse, status: number, message: string): void {
+  if (response.headersSent) {
+    response.destroy();
+    return;
+  }
+  sendJson(response, status, { error: message });
+}
+
+function sendMethodNotAllowed(response: ServerResponse, methods: string[]): void {
+  response.setHeader('Allow', methods.join(', '));
+  sendError(response, 405, 'Method not allowed');
+}
+
+function tokenMatches(provided: string | string[] | undefined, expected: string): boolean {
+  if (typeof provided !== 'string') return false;
+  const actualBytes = Buffer.from(provided);
+  const expectedBytes = Buffer.from(expected);
+  return actualBytes.byteLength === expectedBytes.byteLength && timingSafeEqual(actualBytes, expectedBytes);
+}
+
+function requestAuthority(request: IncomingMessage, server: Server): { hostname: string; port: string } | undefined {
+  const host = request.headers.host;
+  const address = server.address();
+  if (typeof host !== 'string' || address === null || typeof address === 'string') return undefined;
+  const match = /^(127\.0\.0\.1|localhost):(\d{1,5})$/iu.exec(host);
+  if (match === null || match[2] !== String(address.port)) return undefined;
+  return { hostname: match[1].toLowerCase(), port: match[2] };
+}
+
+function isLocalRequest(request: IncomingMessage, server: Server): boolean {
+  const authority = requestAuthority(request, server);
+  if (authority === undefined) return false;
+  if (typeof request.headers['sec-fetch-site'] === 'string' && request.headers['sec-fetch-site'].toLowerCase() === 'cross-site') return false;
+  const originHeader = request.headers.origin;
+  if (originHeader === undefined) return true;
+  if (typeof originHeader !== 'string') return false;
+  try {
+    const origin = new URL(originHeader);
+    const originPort = origin.port === '' ? '80' : origin.port;
+    return origin.protocol === 'http:' &&
+      origin.hostname.toLowerCase() === authority.hostname &&
+      originPort === authority.port &&
+      origin.username === '' && origin.password === '';
+  } catch {
+    return false;
+  }
+}
+
+async function readJson(request: IncomingMessage): Promise<unknown> {
+  const contentType = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+  if (contentType !== 'application/json') throw new LibraryError(415, 'Content-Type must be application/json');
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buffer.byteLength;
+    if (bytes > JSON_BODY_LIMIT) throw new LibraryError(413, 'JSON request body is too large');
+    chunks.push(buffer);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+  } catch {
+    throw new LibraryError(400, 'Request body is not valid JSON');
+  }
+}
+
+function positiveInteger(value: string | null, fallback: number, maximum = Number.MAX_SAFE_INTEGER): number {
+  if (value === null || value === '') return fallback;
+  if (!/^\d+$/u.test(value)) throw new LibraryError(400, 'Pagination values must be positive integers');
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new LibraryError(400, 'Pagination values must be positive integers');
+  }
+  return Math.min(parsed, maximum);
+}
+
+function bookQuery(url: URL): Required<BookQuery> {
+  const published = url.searchParams.get('published') ?? 'true';
+  if (!['true', 'false', 'all'].includes(published)) {
+    throw new LibraryError(400, 'published must be true, false, or all');
+  }
+  return {
+    q: (url.searchParams.get('q') ?? '').slice(0, 500),
+    collection: (url.searchParams.get('collection') ?? '').slice(0, 200),
+    published: published as Required<BookQuery>['published'],
+    page: positiveInteger(url.searchParams.get('page'), 1),
+    pageSize: positiveInteger(url.searchParams.get('pageSize'), 24, 100),
+  };
+}
+
+function parseRange(header: string | undefined, size: number): ParsedRange {
+  if (header === undefined) return undefined;
+  if (header.includes(',')) return 'invalid';
+  const match = /^bytes=(\d*)-(\d*)$/u.exec(header.trim());
+  if (match === null || (match[1] === '' && match[2] === '')) return 'invalid';
+  if (match[1] === '') {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return 'invalid';
+    return { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(match[1]);
+  const requestedEnd = match[2] === '' ? size - 1 : Number(match[2]);
+  if (
+    !Number.isSafeInteger(start) || !Number.isSafeInteger(requestedEnd) ||
+    start < 0 || requestedEnd < start || start >= size
+  ) return 'invalid';
+  return { start, end: Math.min(requestedEnd, size - 1) };
+}
+
+async function servePdf(
+  request: IncomingMessage,
+  response: ServerResponse,
+  path: string,
+  expectedBytes: number,
+): Promise<void> {
+  let file;
+  try {
+    file = await stat(path);
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+      throw new LibraryError(404, 'PDF original is missing');
+    }
+    throw error;
+  }
+  if (!file.isFile() || file.size !== expectedBytes) throw new LibraryError(500, 'Stored PDF is inconsistent');
+  const range = parseRange(typeof request.headers.range === 'string' ? request.headers.range : undefined, file.size);
+  response.setHeader('Content-Type', 'application/pdf');
+  response.setHeader('Accept-Ranges', 'bytes');
+  response.setHeader('Cache-Control', 'private, no-cache');
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  if (range === 'invalid') {
+    response.setHeader('Content-Range', `bytes */${file.size}`);
+    response.setHeader('Content-Length', '0');
+    response.writeHead(416);
+    response.end();
+    return;
+  }
+  const start = range?.start ?? 0;
+  const end = range?.end ?? file.size - 1;
+  const length = end - start + 1;
+  if (range !== undefined) {
+    response.statusCode = 206;
+    response.setHeader('Content-Range', `bytes ${start}-${end}/${file.size}`);
+  }
+  response.setHeader('Content-Length', String(length));
+  if (request.method === 'HEAD') {
+    response.end();
+    return;
+  }
+  await pipeline(createReadStream(path, { start, end }), response);
+}
+
+async function serveFile(
+  request: IncomingMessage,
+  response: ServerResponse,
+  path: string,
+  contentType: string,
+  cacheControl: string,
+): Promise<void> {
+  let file;
+  try {
+    file = await stat(path);
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+      throw new LibraryError(404, 'Resource not found');
+    }
+    throw error;
+  }
+  if (!file.isFile()) throw new LibraryError(404, 'Resource not found');
+  response.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': file.size,
+    'Cache-Control': cacheControl,
+    'X-Content-Type-Options': 'nosniff',
+  });
+  if (request.method === 'HEAD') {
+    response.end();
+    return;
+  }
+  await pipeline(createReadStream(path), response);
+}
+
+async function serveStatic(
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  staticDirectory: string,
+): Promise<void> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    sendMethodNotAllowed(response, ['GET', 'HEAD']);
+    return;
+  }
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    throw new LibraryError(400, 'Invalid URL path');
+  }
+  if (pathname.includes('\0')) throw new LibraryError(400, 'Invalid URL path');
+  if (pathname === '/') pathname = '/index.html';
+  const root = resolve(staticDirectory);
+  const candidate = resolve(root, `.${pathname}`);
+  const lowercasePath = pathname.toLowerCase();
+  if (lowercasePath === '/data' || lowercasePath.startsWith('/data/')) {
+    throw new LibraryError(404, 'Resource not found');
+  }
+  if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) {
+    throw new LibraryError(403, 'Static path is outside the application directory');
+  }
+  let realRoot: string;
+  let realCandidate: string;
+  try {
+    [realRoot, realCandidate] = await Promise.all([realpath(root), realpath(candidate)]);
+  } catch {
+    throw new LibraryError(404, 'Resource not found');
+  }
+  if (realCandidate !== realRoot && !realCandidate.startsWith(`${realRoot}${sep}`)) {
+    throw new LibraryError(403, 'Static path is outside the application directory');
+  }
+  const contentType = MIME_TYPES[extname(realCandidate).toLowerCase()] ?? 'application/octet-stream';
+  await serveFile(request, response, realCandidate, contentType, 'no-cache');
+}
+
+export async function createLibraryServer(options: {
+  dataDirectory: string;
+  staticDirectory?: string;
+}): Promise<{ server: Server; close: () => Promise<void> }> {
+  const library = await LocalLibrary.create(options.dataDirectory);
+  const token = randomBytes(32).toString('base64url');
+  let server: Server;
+  const inFlight = new Set<Promise<void>>();
+  const track = (task: Promise<void>): void => {
+    inFlight.add(task);
+    void task.then(
+      () => inFlight.delete(task),
+      () => inFlight.delete(task),
+    );
+  };
+
+
+  const handleApi = async (request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> => {
+    const method = request.method ?? 'GET';
+    if (method !== 'GET' && method !== 'HEAD' && !tokenMatches(request.headers['x-library-token'], token)) {
+      throw new LibraryError(403, 'A valid local library token is required');
+    }
+
+    if (url.pathname === '/api/library') {
+      if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);
+      sendJson(response, 200, {
+        mode: 'local',
+        dataDirectory: library.dataDirectory,
+        maxUploadBytes: MAX_UPLOAD_BYTES,
+        token,
+      });
+      return;
+    }
+    if (url.pathname === '/api/books') {
+      if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);
+      sendJson(response, 200, library.listBooks(bookQuery(url)));
+      return;
+    }
+    if (url.pathname === '/api/imports') {
+      if (method === 'GET') {
+        const page = positiveInteger(url.searchParams.get('page'), 1);
+        const pageSize = positiveInteger(url.searchParams.get('pageSize'), 50, 100);
+        sendJson(response, 200, library.listImports(page, pageSize));
+        return;
+      }
+      if (method === 'POST') {
+        sendJson(response, 201, library.createImport(await readJson(request)));
+        return;
+      }
+      return sendMethodNotAllowed(response, ['GET', 'POST']);
+    }
+
+    const bookMatch = /^\/api\/books\/([^/]+)$/u.exec(url.pathname);
+    if (bookMatch !== null) {
+      if (method === 'GET') sendJson(response, 200, library.getBook(bookMatch[1]));
+      else if (method === 'PATCH') sendJson(response, 200, library.updateBook(bookMatch[1], await readJson(request)));
+      else sendMethodNotAllowed(response, ['GET', 'PATCH']);
+      return;
+    }
+    const fileMatch = /^\/api\/books\/([^/]+)\/file$/u.exec(url.pathname);
+    if (fileMatch !== null) {
+      if (method !== 'GET' && method !== 'HEAD') return sendMethodNotAllowed(response, ['GET', 'HEAD']);
+      const version = url.searchParams.get('version');
+      const resource = library.fileResource(fileMatch[1], version === null ? undefined : version);
+      await servePdf(request, response, resource.path, resource.bytes);
+      return;
+    }
+    const coverMatch = /^\/api\/books\/([^/]+)\/cover$/u.exec(url.pathname);
+    if (coverMatch !== null) {
+      if (method !== 'GET' && method !== 'HEAD') return sendMethodNotAllowed(response, ['GET', 'HEAD']);
+      const version = url.searchParams.get('version');
+      await serveFile(
+        request,
+        response,
+        library.coverResource(coverMatch[1], version === null ? undefined : version),
+        'image/webp',
+        'private, no-cache',
+      );
+      return;
+    }
+    const rightsMatch = /^\/api\/books\/([^/]+)\/rights$/u.exec(url.pathname);
+    if (rightsMatch !== null) {
+      if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);
+      const body = Buffer.from(library.rightsText(rightsMatch[1]));
+      response.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Length': body.byteLength,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      response.end(body);
+      return;
+    }
+
+    const importMatch = /^\/api\/imports\/([^/]+)$/u.exec(url.pathname);
+    if (importMatch !== null) {
+      if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);
+      sendJson(response, 200, library.getImport(importMatch[1]));
+      return;
+    }
+    const uploadMatch = /^\/api\/imports\/([^/]+)\/file$/u.exec(url.pathname);
+    if (uploadMatch !== null) {
+      if (method !== 'PUT') return sendMethodNotAllowed(response, ['PUT']);
+      sendJson(response, 200, await library.upload(uploadMatch[1], request));
+      return;
+    }
+    const retryMatch = /^\/api\/imports\/([^/]+)\/retry$/u.exec(url.pathname);
+    if (retryMatch !== null) {
+      if (method !== 'POST') return sendMethodNotAllowed(response, ['POST']);
+      sendJson(response, 200, await library.retry(retryMatch[1]));
+      return;
+    }
+    sendError(response, 404, 'API route not found');
+  };
+
+  server = createNodeServer((request, response) => {
+    if (!isLocalRequest(request, server)) {
+      sendError(response, 403, 'Only same-origin localhost requests are allowed');
+      return;
+    }
+    let url: URL;
+    try {
+      url = new URL(request.url ?? '/', 'http://localhost');
+    } catch {
+      sendError(response, 400, 'Invalid request URL');
+      return;
+    }
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      track(handleApi(request, response, url).catch(error => {
+        if (error instanceof LibraryError) sendError(response, error.status, error.message);
+        else sendError(response, 500, 'Internal library error');
+      }));
+      return;
+    }
+    if (options.staticDirectory !== undefined) {
+      track(serveStatic(request, response, url, options.staticDirectory).catch(error => {
+        if (error instanceof LibraryError) sendError(response, error.status, error.message);
+        else sendError(response, 500, 'Static resource could not be served');
+      }));
+    }
+  });
+
+  let closePromise: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    closePromise ??= (async () => {
+      if (server.listening) {
+        await new Promise<void>(resolveClose => {
+          server.close(() => resolveClose());
+          server.closeAllConnections();
+        });
+      }
+      await Promise.allSettled([...inFlight]);
+      await library.close();
+    })();
+    return closePromise;
+  };
+  return { server, close };
+}
