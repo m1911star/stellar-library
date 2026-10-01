@@ -97,44 +97,44 @@ SQLite 使用 WAL、外键和事务，表为 books、versions、imports。文档
 
 ### Task 1：计划与契约
 
-- [ ] 保存本计划和共享类型；检查范围、路由、提交所有权没有矛盾。
-- [ ] 提交：`docs: plan the local private library and import workflow`。
+- [x] 保存本计划和共享类型；检查范围、路由、提交所有权没有矛盾。
+- [x] 提交：`docs: plan the local private library and import workflow`（e6ad78a）。
 
 ### Task 2：持久化书库和 API
 
-- [ ] 先新增隔离目录 HTTP 测试，使用实际中文 PDF：批量成功/失败隔离、重复哈希、新版本失败保持旧版、重启持久化、搜索分页、Range 和外部 Origin 拒绝。
-- [ ] 运行最小缺失功能场景，确认 `/api/library` 尚不存在；然后实现上述 server 文件。
-- [ ] 主会话准备 Node 类型/Canvas 依赖、Node 24 引擎、启动脚本、Vite 双入口与后端类型检查。
-- [ ] 实际启动本机服务，通过 HTTP 导入 PDF、等待 ready、编辑和上架、读取 Range、重启后查询同一 ID。
-- [ ] 验证：`npm run typecheck && node --test tests/library.test.ts`；命令与浏览器实际运行均由主会话集中执行。
-- [ ] 补充可运行命令和存储说明，提交：`feat(library): add durable local PDF ingestion and library API`。
+- [x] 先新增隔离目录 HTTP 测试，使用实际中文 PDF：批量成功/失败隔离、重复哈希、新版本失败保持旧版、重启持久化、搜索分页、Range 和外部 Origin 拒绝。
+- [x] 运行最小缺失功能场景，确认 `/api/library` 尚不存在；然后实现上述 server 文件。
+- [x] 主会话准备 Node 类型/Canvas 依赖、Node 24 引擎、启动脚本、Vite 双入口与后端类型检查。
+- [x] 实际启动本机服务，通过 HTTP 导入 PDF、等待 ready、编辑和上架、读取 Range、重启后查询同一 ID。
+- [x] 验证：`npm run typecheck && node --test tests/library.test.ts`；命令与浏览器实际运行均由主会话集中执行。
+- [x] 补充可运行命令和存储说明，提交：`feat(library): add durable local PDF ingestion and library API`（1962100）。
 
 ### Task 3：目录与阅读解耦
 
-- [ ] 修改前用 LSP 获取 CATALOG 和 ReadingDocument 的全部引用，迁移所有调用者，不留旧别名/re-export。
-- [ ] 场景维持六展台；真实书库单独按 stable ID 查询，不再从 artifacts 数组取新书封面。
-- [ ] 新增分页“我的书库”面板，搜索、集合过滤、失败提示和管理入口；只在用户打开时请求 API。
-- [ ] 选书后关闭面板、清空漫游输入、复用动态 reader，恢复关闭前相机及焦点；防止迟到请求打开旧书。
-- [ ] 实际浏览器先验证当前无法读导入书，再验证导入书第一页/翻页、关闭释放、草稿隐藏、搜索结果替换和窄屏。
-- [ ] 补充使用文档，提交：`feat(reader): browse and read private books independently of scene slots`。
+- [x] 修改前用 LSP 获取 CATALOG 和 ReadingDocument 的全部引用，迁移所有调用者，不留旧别名/re-export。
+- [x] 场景维持六展台；真实书库单独按 stable ID 查询，不再从 artifacts 数组取新书封面。
+- [x] 新增分页“我的书库”面板，搜索、集合过滤、失败提示和管理入口；只在用户打开时请求 API。
+- [x] 选书后关闭面板、清空漫游输入、复用动态 reader，恢复关闭前相机及焦点；防止迟到请求打开旧书。
+- [x] 实际浏览器先验证当前无法读导入书，再验证导入书第一页/翻页、关闭释放、草稿隐藏、搜索结果替换和窄屏。
+- [x] 补充使用文档，提交：`feat(reader): browse and read private books independently of scene slots`（eb63419）。
 
 ### Task 4：基本管理流程
 
-- [ ] 新增可访问的独立管理页面，以共享契约和 library-client 操作真实 API，不建假数据或调试全局对象。
-- [ ] 多文件选择逐个上传，每项显示状态；后台处理的任务页定期刷新，页面隐藏时停止轮询。
-- [ ] 编辑标题/作者/语言/分类/集合/描述/来源/许可，上架和下架，显示页数、文件大小、版本及哈希；可预览草稿。
-- [ ] 提供失败任务重试、重复书目入口和上传新版本；在处理旧任务的同时仍可管理已存在书籍。
-- [ ] 浏览器实际验证单本/批量、失败、编辑、集合、上架/下架、预览、新版本和刷新保持；移动端检查布局。
-- [ ] 补充操作文档，提交：`feat(admin): add PDF import and personal library management`。
+- [x] 新增可访问的独立管理页面，以共享契约和 library-client 操作真实 API，不建假数据或调试全局对象。
+- [x] 多文件选择逐个上传，每项显示状态；后台处理的任务页定期刷新，页面隐藏时停止轮询。
+- [x] 编辑标题/作者/语言/分类/集合/描述/来源/许可，上架和下架，显示页数、文件大小、版本及哈希；可预览草稿。
+- [x] 提供失败任务重试、重复书目入口和上传新版本；在处理旧任务的同时仍可管理已存在书籍。
+- [x] 浏览器实际验证单本/批量、失败、编辑、集合、上架/下架、预览、新版本和刷新保持；移动端检查布局。
+- [x] 补充操作文档，提交：`feat(admin): add PDF import and personal library management`（3a3aec6）。
 
 ### Task 5：端到端与运维交付
 
-- [ ] 独立安全/质量审查真实上传、路径边界、事务、Range、状态和页面生命周期；修复有证据的消费者可见问题。
-- [ ] 运行类型检查、生产构建、后端测试和既有 Python 浏览器回归；不把历史 315 项冒充本次结果。
-- [ ] 使用实际生产服务器和隔离数据目录验证全流程、重启、窄屏，保存实际证据于 ignored captures。
-- [ ] 文档说明：`npm run dev`、`npm run build && npm start`、数据目录更换、关闭服务后整体备份和恢复；不许复制运行中的 SQLite 主文件冒充完整备份。
-- [ ] 更新 CORE 的静态首版限制，保留许可和无分享边界，记录本次验证与未测物理设备限制。
-- [ ] 提交：`docs(library): verify and document the private library workflow`；临时服务和 smoke 文件由创建者清理。
+- [x] 独立安全/质量审查真实上传、路径边界、事务、Range、状态和页面生命周期；修复有证据的消费者可见问题。
+- [x] 运行类型检查、生产构建、后端测试和既有 Python 浏览器回归；不把历史 315 项冒充本次结果。
+- [x] 使用实际生产服务器和隔离数据目录验证全流程、重启、窄屏，保存实际证据于 ignored captures。
+- [x] 文档说明：`npm run dev`、`npm run build && npm start`、数据目录更换、关闭服务后整体备份和恢复；不许复制运行中的 SQLite 主文件冒充完整备份。
+- [x] 更新 CORE 的静态首版限制，保留许可和无分享边界，记录本次验证与未测物理设备限制。
+- [x] 提交：`fix(library): harden recovery and verify private workflows`；临时服务和 smoke 文件已由创建者清理。
 
 ## 完成标准
 

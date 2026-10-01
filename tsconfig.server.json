@@ -2,6 +2,8 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "types": ["node"],
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "erasableSyntaxOnly": true
   },
   "include": ["server/**/*.ts", "library-contract.ts", "tests/library.test.ts"]

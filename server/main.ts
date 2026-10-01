@@ -20,13 +20,6 @@ const dataDirectory = process.env.STELLAR_DATA_DIR === undefined
   : resolve(process.env.STELLAR_DATA_DIR);
 
 let vite: Awaited<ReturnType<(typeof import('vite'))['createServer']>> | undefined;
-if (development) {
-  const { createServer } = await import('vite');
-  vite = await createServer({
-    appType: 'spa',
-    server: { middlewareMode: true },
-  });
-}
 
 let application: Awaited<ReturnType<typeof createLibraryServer>>;
 try {
@@ -39,7 +32,18 @@ try {
   throw error;
 }
 
-if (vite !== undefined) {
+if (development) {
+  // Attach HMR to the same loopback HTTP server; never open a second wildcard listener.
+  const { createServer } = await import('vite');
+  try {
+    vite = await createServer({
+      appType: 'mpa',
+      server: { middlewareMode: true, host: '127.0.0.1', hmr: { server: application.server } },
+    });
+  } catch (error) {
+    await application.close();
+    throw error;
+  }
   const middleware = vite.middlewares;
   application.server.on('request', (request: IncomingMessage, response: ServerResponse) => {
     const pathname = request.url?.split('?', 1)[0];

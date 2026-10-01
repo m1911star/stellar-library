@@ -13,6 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type {
   BookPage,
   BookQuery,
@@ -223,6 +224,8 @@ export class LocalLibrary {
   readonly #objectsDirectory: string;
   readonly #derivedDirectory: string;
   readonly #store: LibraryStore;
+  readonly #instanceLock: DatabaseSync;
+  readonly #receiving = new Set<string>();
   readonly #queue: string[] = [];
   readonly #queued = new Set<string>();
   #pumpPromise: Promise<void> | undefined;
@@ -230,31 +233,47 @@ export class LocalLibrary {
   #closePromise: Promise<void> | undefined;
   #closed = false;
 
-  private constructor(dataDirectory: string, store: LibraryStore) {
+  private constructor(dataDirectory: string, store: LibraryStore, instanceLock: DatabaseSync) {
     this.dataDirectory = dataDirectory;
     this.#incomingDirectory = join(dataDirectory, 'incoming');
     this.#objectsDirectory = join(dataDirectory, 'objects');
     this.#derivedDirectory = join(dataDirectory, 'derived');
     this.#store = store;
+    this.#instanceLock = instanceLock;
   }
 
   static async create(configuredDirectory: string): Promise<LocalLibrary> {
     const dataDirectory = resolve(configuredDirectory);
     await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
-    await Promise.all([
-      mkdir(join(dataDirectory, 'incoming'), { recursive: true, mode: 0o700 }),
-      mkdir(join(dataDirectory, 'objects'), { recursive: true, mode: 0o700 }),
-      mkdir(join(dataDirectory, 'derived'), { recursive: true, mode: 0o700 }),
-    ]);
-    const databasePath = join(dataDirectory, 'library.sqlite');
-    const store = new LibraryStore(databasePath);
-    await chmod(databasePath, 0o600).catch(() => undefined);
-    const library = new LocalLibrary(dataDirectory, store);
+    // A separate SQLite transaction uses OS locks, released even if the process crashes.
+    // It never blocks transactions in the book database and needs no stale PID-file logic.
+    const instanceLock = new DatabaseSync(join(dataDirectory, 'instance.lock.sqlite'), { timeout: 0 });
     try {
+      instanceLock.exec('BEGIN EXCLUSIVE');
+    } catch (error) {
+      instanceLock.close();
+      if (error instanceof Error && 'errcode' in error && error.errcode === 5) {
+        throw new LibraryError(409, 'This data directory is already open in another library instance');
+      }
+      throw error;
+    }
+    let store: LibraryStore | undefined;
+    let library: LocalLibrary | undefined;
+    try {
+      await Promise.all([
+        mkdir(join(dataDirectory, 'incoming'), { recursive: true, mode: 0o700 }),
+        mkdir(join(dataDirectory, 'objects'), { recursive: true, mode: 0o700 }),
+        mkdir(join(dataDirectory, 'derived'), { recursive: true, mode: 0o700 }),
+      ]);
+      const databasePath = join(dataDirectory, 'library.sqlite');
+      store = new LibraryStore(databasePath);
+      await chmod(databasePath, 0o600);
+      library = new LocalLibrary(dataDirectory, store, instanceLock);
       await library.#recover();
       return library;
     } catch (error) {
-      await library.close();
+      if (library) await library.close();
+      else { store?.close(); instanceLock.close(); }
       throw error;
     }
   }
@@ -300,11 +319,19 @@ export class LocalLibrary {
     if (this.#closed) throw new LibraryError(503, 'Library is closing');
     const job = this.getImport(id);
     if (job.status !== 'uploading') throw new LibraryError(409, 'Import is not waiting for an upload');
+    if (this.#receiving.has(id)) throw new LibraryError(409, 'Import is already receiving an upload');
+    this.#receiving.add(id);
+    try { return await this.#receiveUpload(job, body); }
+    finally { this.#receiving.delete(id); }
+  }
+
+  async #receiveUpload(job: ImportJob, body: AsyncIterable<Uint8Array | string>): Promise<ImportJob> {
+    const id = job.id;
     const incomingPath = this.#incomingPath(id);
     const temporaryPath = this.#partPath(id);
     let file;
     let bytes = 0;
-    const prefix = Buffer.alloc(5);
+    const prefix = Buffer.alloc(1024);
     let prefixLength = 0;
     const hash = createHash('sha256');
     try {
@@ -331,7 +358,7 @@ export class LocalLibrary {
         bytes += chunk.byteLength;
       }
       if (bytes !== job.bytes) throw new LibraryError(400, 'Uploaded bytes do not match the declared length');
-      if (prefixLength < 5 || prefix.toString('ascii') !== '%PDF-') {
+      if (prefixLength < 5 || !prefix.subarray(0, prefixLength).includes(Buffer.from('%PDF-'))) {
         throw new LibraryError(400, 'Uploaded file does not have a PDF header');
       }
       await file.sync();
@@ -416,7 +443,8 @@ export class LocalLibrary {
       this.#queued.clear();
       await this.#activeWorker?.terminate().catch(() => undefined);
       await this.#pumpPromise?.catch(() => undefined);
-      this.#store.close();
+      try { this.#store.close(); }
+      finally { this.#instanceLock.close(); }
     })();
     return this.#closePromise;
   }
@@ -500,6 +528,14 @@ export class LocalLibrary {
 
     let timeout: NodeJS.Timeout | undefined;
     try {
+      // Only this instance owns the directory. Resume cleanly after interrupted atomic writes.
+      for (const path of [
+        join(this.#objectsDirectory, input.sha256, `original.${id}.tmp`),
+        join(this.#derivedDirectory, input.sha256, `cover.webp.${id}.tmp`),
+        join(this.#derivedDirectory, input.sha256, `text.json.${id}.tmp`),
+      ]) {
+        await unlink(path).catch(error => { if (!isMissing(error)) throw error; });
+      }
       const worker = startPdfWorker(incomingPath);
       this.#activeWorker = worker;
       const timedOut = new Promise<never>((_, reject) => {

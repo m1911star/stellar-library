@@ -7,10 +7,10 @@ import {
   type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { supportedPageDimensions } from '../pdf-limits.ts';
 
 const MAX_PAGES = 5_000;
 const MAX_TEXT_CHARACTERS = 2_000_000;
-const MAX_PAGE_DIMENSION = 16_384;
 const MAX_PAGE_AREA = 64_000_000;
 const COVER_LONG_EDGE = 512;
 const COVER_PIXEL_BUDGET = COVER_LONG_EDGE * COVER_LONG_EDGE;
@@ -62,10 +62,10 @@ function metadataValue(
 }
 
 function validatePageDimensions(width: number, height: number): void {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+  if (!supportedPageDimensions(width, height)) {
     throw new Error('PDF contains a page with invalid dimensions');
   }
-  if (width > MAX_PAGE_DIMENSION || height > MAX_PAGE_DIMENSION || width * height > MAX_PAGE_AREA) {
+  if (width * height > MAX_PAGE_AREA) {
     throw new Error('PDF page dimensions exceed the processing pixel budget');
   }
 }
@@ -146,7 +146,7 @@ async function processPdf(inputPath: string): Promise<PdfProcessingResult> {
       const page = pageNumber === 1 ? firstPage : await document.getPage(pageNumber);
       const viewport = page.getViewport({ scale: 1 });
       validatePageDimensions(viewport.width, viewport.height);
-      if (truncated) continue;
+      if (truncated) { page.cleanup(); continue; }
       let content;
       try {
         content = await page.getTextContent({ includeMarkedContent: false, disableNormalization: false });
@@ -170,6 +170,7 @@ async function processPdf(inputPath: string): Promise<PdfProcessingResult> {
       pages.push({ page: pageNumber, text: pageText });
       characters += pageText.length;
       if (characters >= MAX_TEXT_CHARACTERS && pageNumber < document.numPages) truncated = true;
+      page.cleanup();
     }
 
     let info: Record<string, unknown> = {};

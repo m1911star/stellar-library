@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getDocument, GlobalWorkerOptions, type PDFPageProxy, type RenderTask } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { supportedPageDimensions } from './pdf-limits';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 const assets = `${import.meta.env.BASE_URL}pdfjs/`;
@@ -81,7 +82,7 @@ export class PdfPages {
   private dimensions(page: PDFPageProxy) {
     const view = page.getViewport({ scale: 1 });
     const { width, height } = view;
-    if (![width, height].every(n => Number.isFinite(n) && n >= 1 && n <= 14400) || width / height > 12 || height / width > 12) {
+    if (!supportedPageDimensions(width, height)) {
       throw new Error('页面尺寸超出安全范围（单边 1–14400 points、长宽比不超过 12:1），请打开原文。');
     }
     return view;

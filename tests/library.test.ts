@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { request as httpRequest } from 'node:http';
+import { createHash } from 'node:crypto';
 import type { LibraryBook, ImportJob, LibraryInfo, BookPage } from '../library-contract.ts';
 
 const sample = await readFile(new URL('../public/books/zh-0087_read.pdf', import.meta.url));
@@ -173,5 +175,129 @@ test('literal wildcard characters in metadata search do not match every book', a
     await json(app, `/api/books/${job.bookId}`, 'PATCH', { title: '100%_完成', published: true });
     assert.equal((await json<BookPage>(app, '/api/books?q=%25_')).total, 1);
     assert.equal((await json<BookPage>(app, '/api/books?q=missing%25_')).total, 0);
+  });
+});
+
+test('a second instance cannot recover or alter a live library data directory', async () => {
+  await isolated(async (app, directory) => {
+    const job = await json<ImportJob>(app, '/api/imports', 'POST', { filename: 'waiting.pdf', bytes: sample.byteLength });
+    const { createLibraryServer } = await import('../server/http.ts');
+    let second: Awaited<ReturnType<typeof createLibraryServer>> | undefined;
+    let failure: unknown;
+    try { second = await createLibraryServer({ dataDirectory: directory }); }
+    catch (error) { failure = error; }
+    finally { await second?.close(); }
+    assert.ok(failure instanceof Error, 'Second instance must reject the data directory before recovery');
+    assert.equal((await json<ImportJob>(app, `/api/imports/${job.id}`)).status, 'uploading');
+  });
+});
+
+test('a concurrent PUT is rejected without deleting the upload already receiving bytes', async () => {
+  await isolated(async (app, directory) => {
+    const job = await json<ImportJob>(app, '/api/imports', 'POST', { filename: 'concurrent.pdf', bytes: sample.byteLength });
+    const completed = Promise.withResolvers<number>();
+    const uploadRequest = httpRequest(`${app.base}/api/imports/${job.id}/file`, {
+      method: 'PUT', headers: { 'X-Library-Token': app.token, 'Content-Type': 'application/pdf', 'Content-Length': sample.byteLength },
+    }, response => { response.resume(); response.once('end', () => completed.resolve(response.statusCode ?? 0)); });
+    uploadRequest.once('error', completed.reject);
+    uploadRequest.write(sample.subarray(0, 100));
+    try {
+      const deadline = Date.now() + 5000;
+      let receiving = false;
+      while (Date.now() < deadline) {
+        receiving = await stat(join(directory, 'incoming', `${job.id}.part`)).then(file => file.size >= 100, () => false);
+        if (receiving) break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.ok(receiving, 'First upload must be receiving bytes before the second request');
+      const competing = await fetch(`${app.base}/api/imports/${job.id}/file`, {
+        method: 'PUT', headers: { 'X-Library-Token': app.token, 'Content-Type': 'application/pdf' }, body: sample,
+      });
+      uploadRequest.end(sample.subarray(100));
+      const firstStatus = await completed.promise;
+      assert.equal(competing.status, 409);
+      assert.equal(firstStatus, 200);
+      const deadlineReady = Date.now() + 30000;
+      let final = await json<ImportJob>(app, `/api/imports/${job.id}`);
+      while (!['ready', 'failed'].includes(final.status) && Date.now() < deadlineReady) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        final = await json<ImportJob>(app, `/api/imports/${job.id}`);
+      }
+      assert.equal(final.status, 'ready', final.error ?? '');
+    } finally { uploadRequest.destroy(); }
+  });
+});
+
+test('PDF headers accepted by PDF.js within the first kilobyte can be imported without changing the bytes', async () => {
+  await isolated(async app => {
+    const original = Buffer.concat([Buffer.from('\n'), sample]);
+    const job = await upload(app, 'prefixed.pdf', original);
+    assert.equal(job.status, 'ready', job.error ?? '');
+    const book = await json<LibraryBook>(app, `/api/books/${job.bookId}`);
+    assert.equal(book.pageCount, 10);
+    assert.deepEqual(Buffer.from(await (await fetch(`${app.base}${book.fileUrl}`)).arrayBuffer()), original);
+  });
+});
+
+test('restart resumes a processing task even when a crash left partial artifact files', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'stellar-library-recovery-'));
+  let app: Running | undefined;
+  try {
+    app = await start(directory);
+    await app.close();
+    const { LibraryStore } = await import('../server/store.ts');
+    const store = new LibraryStore(join(directory, 'library.sqlite'));
+    const job = store.createImport('recovered.pdf', sample.byteLength);
+    const hash = createHash('sha256').update(sample).digest('hex');
+    store.completeUpload(job.id, hash, sample.byteLength);
+    store.markProcessing(job.id);
+    store.close();
+    const objectDirectory = join(directory, 'objects', hash);
+    const derivedDirectory = join(directory, 'derived', hash);
+    await mkdir(objectDirectory, { recursive: true });
+    await mkdir(derivedDirectory, { recursive: true });
+    await writeFile(join(directory, 'incoming', `${job.id}.pdf`), sample);
+    await writeFile(join(objectDirectory, `original.${job.id}.tmp`), 'interrupted write');
+    await writeFile(join(derivedDirectory, `cover.webp.${job.id}.tmp`), 'interrupted write');
+    await writeFile(join(derivedDirectory, `text.json.${job.id}.tmp`), 'interrupted write');
+    app = await start(directory);
+    const deadline = Date.now() + 30000;
+    let final = await json<ImportJob>(app, `/api/imports/${job.id}`);
+    while (!['ready', 'failed'].includes(final.status) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+      final = await json<ImportJob>(app, `/api/imports/${job.id}`);
+    }
+    assert.equal(final.status, 'ready', final.error ?? '');
+    const book = await json<LibraryBook>(app, `/api/books/${final.bookId}`);
+    assert.deepEqual(Buffer.from(await (await fetch(`${app.base}${book.fileUrl}`)).arrayBuffer()), sample);
+  } finally { await app?.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+function dimensionPdf(width: number, height: number): Uint8Array {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << >> /Contents 4 0 R >>`,
+    '<< /Length 0 >>\nstream\n\nendstream',
+  ];
+  let document = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const [index, object] of objects.entries()) {
+    offsets.push(Buffer.byteLength(document));
+    document += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  const xref = Buffer.byteLength(document);
+  document += `xref\n0 5\n0000000000 65535 f \n${offsets.slice(1).map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(document);
+}
+
+test('documents outside 3D reader dimensional bounds are not marked ready by ingestion', async () => {
+  await isolated(async app => {
+    for (const [width, height] of [[15000, 3000], [8000, 100], [0.5, 1]]) {
+      const job = await upload(app, `bounds-${width}-${height}.pdf`, dimensionPdf(width, height));
+      assert.equal(job.status, 'failed', `${width}×${height} must not be offered as a readable book`);
+      assert.ok(job.error);
+    }
+    assert.equal((await json<BookPage>(app, '/api/books?published=all')).total, 0);
   });
 });
