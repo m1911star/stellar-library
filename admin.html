@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#07131d" />
+    <meta name="description" content="星穹档案馆本机私有书库管理台" />
+    <title>书库管理 · 星穹档案馆</title>
+    <link rel="stylesheet" href="./admin.css" />
+  </head>
+  <body>
+    <header class="admin-header">
+      <a class="brand" href="./" aria-label="返回星穹档案馆场景">
+        <span class="brand-mark" aria-hidden="true">◇</span>
+        <span><strong>星穹档案馆</strong><small>LOCAL LIBRARY CONTROL</small></span>
+      </a>
+      <a class="scene-link" href="./">返回场景 <span aria-hidden="true">→</span></a>
+    </header>
+
+    <main>
+      <section class="welcome panel" aria-labelledby="admin-title">
+        <div>
+          <p class="eyebrow">PRIVATE / ON THIS DEVICE</p>
+          <h1 id="admin-title">本机私有书库</h1>
+          <p>文件和元数据只保存在当前电脑。新导入的书默认是草稿；“上架”仅决定它是否出现在你的阅读目录，不会公开分享。</p>
+        </div>
+        <dl class="library-info" aria-label="本机书库信息">
+          <div><dt>数据目录</dt><dd id="data-directory">正在连接…</dd></div>
+          <div><dt>单文件上限</dt><dd id="upload-limit">—</dd></div>
+        </dl>
+        <p id="connection-status" class="feedback" role="status" aria-live="polite">正在连接本机书库服务…</p>
+        <div id="connection-help" class="connection-help" role="alert" hidden>
+          <strong>无法连接书库服务</strong>
+          <p>请在项目目录运行 <code>npm run dev</code>，或用 <code>npm start</code> 启动本机服务，然后刷新本页。</p>
+          <button id="retry-connection" type="button">重新连接</button>
+        </div>
+      </section>
+
+      <div class="workspace">
+        <div class="primary-column">
+          <section class="panel" aria-labelledby="import-title">
+            <header class="section-header">
+              <div><p class="eyebrow">INGEST</p><h2 id="import-title">导入 PDF</h2></div>
+              <span class="section-note">逐个上传 · 后台解析</span>
+            </header>
+            <form id="import-form">
+              <fieldset id="import-fieldset">
+                <legend class="sr-only">选择一个或多个 PDF 文件</legend>
+                <label class="file-picker" for="import-files">
+                  <span>选择 PDF 文件</span>
+                  <small>可一次选择多本；每本独立显示进度和错误</small>
+                  <input id="import-files" name="files" type="file" accept="application/pdf,.pdf" multiple required />
+                </label>
+                <button id="start-import" class="primary-button" type="submit">开始顺序上传</button>
+              </fieldset>
+            </form>
+            <p class="rights-note">自用收藏不会因未审核分发版权而阻止入库；请仍为来源和许可保留准确记录。</p>
+            <p id="import-feedback" class="feedback" role="status" aria-live="polite"></p>
+            <ol id="import-batch-list" class="batch-list" aria-label="本次上传进度"></ol>
+          </section>
+
+          <section class="panel" aria-labelledby="books-title">
+            <header class="section-header">
+              <div><p class="eyebrow">CATALOG</p><h2 id="books-title">书目</h2></div>
+              <span id="books-total" class="section-note">—</span>
+            </header>
+            <form id="book-search-form" class="filter-form" role="search">
+              <label class="wide-field" for="book-query">搜索标题、作者、分类、简介或集合
+                <input id="book-query" name="q" type="search" autocomplete="off" />
+              </label>
+              <label for="collection-filter">集合
+                <select id="collection-filter" name="collection"><option value="">全部集合</option></select>
+              </label>
+              <label for="published-filter">上架状态
+                <select id="published-filter" name="published">
+                  <option value="all" selected>全部</option>
+                  <option value="true">已上架</option>
+                  <option value="false">草稿</option>
+                </select>
+              </label>
+              <button id="search-books" type="submit">筛选</button>
+            </form>
+            <p id="books-feedback" class="feedback" role="status" aria-live="polite"></p>
+            <div id="book-list" class="book-list" aria-label="书目搜索结果"></div>
+            <nav class="pagination" aria-label="书目分页">
+              <button id="books-prev" type="button">上一页</button>
+              <span id="books-page">第 — 页</span>
+              <button id="books-next" type="button">下一页</button>
+            </nav>
+          </section>
+        </div>
+
+        <div class="secondary-column">
+          <section class="panel editor-panel" aria-labelledby="editor-title">
+            <header class="section-header">
+              <div><p class="eyebrow">METADATA</p><h2 id="editor-title">编辑书籍</h2></div>
+              <span id="editor-state" class="state-badge">未选择</span>
+            </header>
+            <p id="editor-empty" class="empty-state">从书目或任务中选择一本书后，可编辑元数据、集合与上架状态。</p>
+            <div id="editor-content" hidden>
+              <form id="editor-form">
+                <fieldset id="editor-fieldset">
+                  <legend class="sr-only">编辑选中书籍的元数据</legend>
+                  <div class="form-grid">
+                    <label class="wide-field" for="edit-title">标题
+                      <input id="edit-title" name="title" type="text" required />
+                    </label>
+                    <label for="edit-author">作者
+                      <input id="edit-author" name="author" type="text" />
+                    </label>
+                    <label for="edit-language">语言
+                      <input id="edit-language" name="language" type="text" placeholder="例如 zh-CN" />
+                    </label>
+                    <label for="edit-category">分类
+                      <input id="edit-category" name="category" type="text" />
+                    </label>
+                    <label for="edit-collection">集合
+                      <input id="edit-collection" name="collection" type="text" list="collection-options" />
+                      <datalist id="collection-options"></datalist>
+                    </label>
+                    <label class="wide-field" for="edit-description">简介
+                      <textarea id="edit-description" name="description" rows="5"></textarea>
+                    </label>
+                    <label class="wide-field" for="edit-source-url">来源网址
+                      <input id="edit-source-url" name="sourceUrl" type="text" inputmode="url" autocomplete="url" />
+                    </label>
+                    <label class="wide-field" for="edit-license">许可 / 权利说明
+                      <input id="edit-license" name="license" type="text" />
+                    </label>
+                  </div>
+                  <div class="editor-actions">
+                    <button id="save-book" class="primary-button" type="submit">保存元数据</button>
+                    <button id="toggle-published" type="button">上架</button>
+                    <a id="preview-book" class="button-link" href="./" target="_blank" rel="noopener">预览草稿</a>
+                  </div>
+                </fieldset>
+              </form>
+              <p id="editor-feedback" class="feedback" role="status" aria-live="polite"></p>
+
+              <dl class="file-details" aria-label="当前文件信息">
+                <div><dt>文件名</dt><dd id="detail-filename">—</dd></div>
+                <div><dt>大小</dt><dd id="detail-bytes">—</dd></div>
+                <div><dt>页数</dt><dd id="detail-pages">—</dd></div>
+                <div><dt>版本</dt><dd id="detail-version">—</dd></div>
+                <div class="wide-detail"><dt>SHA-256</dt><dd id="detail-hash">—</dd></div>
+              </dl>
+
+              <form id="version-form" class="version-form">
+                <fieldset id="version-fieldset">
+                  <legend>上传新版本</legend>
+                  <p>新文件解析成功前会继续使用当前版本；上传失败不会影响旧书。</p>
+                  <label for="version-file">替换用 PDF
+                    <input id="version-file" name="versionFile" type="file" accept="application/pdf,.pdf" required />
+                  </label>
+                  <button id="upload-version" type="submit">上传并后台处理</button>
+                </fieldset>
+              </form>
+              <p id="version-feedback" class="feedback" role="status" aria-live="polite"></p>
+            </div>
+          </section>
+
+          <section class="panel" aria-labelledby="tasks-title">
+            <header class="section-header">
+              <div><p class="eyebrow">PROCESSING</p><h2 id="tasks-title">导入任务</h2></div>
+              <button id="refresh-imports" class="compact-button" type="button">刷新</button>
+            </header>
+            <p id="tasks-feedback" class="feedback" role="status" aria-live="polite"></p>
+            <div id="import-list" class="task-list" aria-label="导入任务列表"></div>
+            <nav class="pagination" aria-label="导入任务分页">
+              <button id="imports-prev" type="button">上一页</button>
+              <span id="imports-page">第 — 页</span>
+              <button id="imports-next" type="button">下一页</button>
+            </nav>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <script type="module" src="./admin.ts"></script>
+  </body>
+</html>
