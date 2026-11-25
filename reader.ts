@@ -458,7 +458,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     bindingPose(); camera.clearViewOffset();
     const width = PAGE_HEIGHT * aspect * (layout === 'spread' ? 2 : 1);
     const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    let distance = Math.max(PAGE_HEIGHT, width / camera.aspect) / (2 * tan) * 1.10 / zoom;
+    // Tight 1.03 framing maximizes reading area instead of leaving oversized dark margins.
+    let distance = Math.max(PAGE_HEIGHT, width / camera.aspect) / (2 * tan) * 1.03 / zoom;
     if (travel) distance = travel.out ? travel.fromDistance * (1 + closedFraction() * 0.22)
       : distance * (1 + closedFraction() * 0.12) + PAGE_HEIGHT * aspect * closedFraction() * 0.8;
     const heightInView = distance * tan * 2, widthInView = heightInView * camera.aspect;
@@ -655,7 +656,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   function measureTools() {
     if (!active) return;
     for (const [selector, property] of [['.reader-header', '--reader-top'], ['.reader-footer', '--reader-bottom']]) {
-      const height = `${Math.ceil(panel.querySelector(selector)!.getBoundingClientRect().height) + 10}px`;
+      const height = `${Math.ceil(panel.querySelector(selector)!.getBoundingClientRect().height) + 2}px`;
       if (document.documentElement.style.getPropertyValue(property) !== height) document.documentElement.style.setProperty(property, height);
     }
   }

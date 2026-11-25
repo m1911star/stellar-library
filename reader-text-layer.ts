@@ -151,10 +151,10 @@ export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation 
     stage.replaceChildren();
     pageWrappers.clear();
 
-    const availW = Math.max(320, scroll.clientWidth - 48);
-    const availH = Math.max(320, scroll.clientHeight - 36);
+    const availW = Math.max(320, scroll.clientWidth - 20);
+    const availH = Math.max(320, scroll.clientHeight - 16);
     const count = Math.max(1, pageNumbers.length);
-    const perPageW = count > 1 ? (availW - 24) / 2 : availW;
+    const perPageW = count > 1 ? (availW - 14) / 2 : availW;
 
     for (const pageNumber of pageNumbers) {
       const page = await pdf.getPage(pageNumber);
