@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { $, announce, caption } from './dom';
-import { EXHIBITS } from './exhibits';
+import { EXHIBITS, type SectorId } from './exhibits';
 import type { createCameraRig } from './rigs/camera-orbit-follow';
 import type { createCharacters } from './characters';
 
@@ -12,20 +12,26 @@ const WALK_LABEL = '第三人称角色漫游。WASD 或方向键移动，PageUp 
  * Third-person roaming: owns the player's input, HUD and camera follow while active.
  * Detail and reading keep priority; they suspend movement and hand the camera back on close.
  */
-export function createWalkMode({ camera, canvas, rig, characters, detail, views, reading, invalidate, clearPointer, restoreView, openArtifact }: {
+export function createWalkMode({ camera, canvas, rig, characters, detail, views, reading, invalidate, clearPointer, restoreView, openArtifact, onSectorChange }: {
   camera: THREE.PerspectiveCamera; canvas: HTMLCanvasElement;
   rig: ReturnType<typeof createCameraRig>; characters: ReturnType<typeof createCharacters>;
   detail: HTMLDialogElement; views: Record<string, unknown>; reading: () => boolean; invalidate: () => void;
   clearPointer: () => void; restoreView: (name: string) => void; openArtifact: (index: number) => void;
+  onSectorChange?: (sector: SectorId | null) => void;
 }) {
   const controls = $('#walk-controls'), button = $<HTMLButtonElement>('#walk'), interact = $<HTMLButtonElement>('#walk-interact'), zoneSelect = $<HTMLSelectElement>('#walk-zone');
   const actions = new Set<string>(), forward = new THREE.Vector3(), right = new THREE.Vector3();
   const movement = { x: 0, z: 0, pressed: false };
   const exploreLimits = { maxDistance: rig.controls.maxDistance, maxPolarAngle: rig.controls.maxPolarAngle };
-  let active = false, returnView = 'overview', nearbyArtifact = -1;
+  let active = false, returnView = 'overview', nearbyArtifact = -1, currentSector: SectorId | null = null;
   const blocked = () => detail.open || reading();
 
   function clearInput() { actions.clear(); }
+  function syncSector(sector: SectorId | null) {
+    if (sector === currentSector) return;
+    currentSector = sector;
+    onSectorChange?.(sector);
+  }
   function updateCaption() {
     const zone = characters.getState().zone;
     zoneSelect.value = String(zone.index); $('#walk-zone-code').textContent = zone.id.startsWith('archive-') ? zone.id.replace('archive-', 'LEVEL ') : zone.id.toUpperCase();
@@ -33,6 +39,7 @@ export function createWalkMode({ camera, canvas, rig, characters, detail, views,
   }
   function refreshNearby() {
     const state = characters.getState();
+    syncSector(active && !blocked() ? state.sector : null);
     const next = active && !blocked() ? state.nearestArtifact : -1;
     if (next === nearbyArtifact) return;
     nearbyArtifact = next; interact.hidden = next < 0;
@@ -68,7 +75,7 @@ export function createWalkMode({ camera, canvas, rig, characters, detail, views,
   function leave(restore = true) {
     if (!active) return;
     const destination = returnView;
-    active = false; clearInput(); characters.setPlayerActive(false); nearbyArtifact = -1;
+    active = false; clearInput(); characters.setPlayerActive(false); nearbyArtifact = -1; syncSector(null);
     rig.controls.maxDistance = exploreLimits.maxDistance; rig.controls.maxPolarAngle = exploreLimits.maxPolarAngle;
     delete document.documentElement.dataset.walking; controls.hidden = true; interact.hidden = true;
     button.setAttribute('aria-pressed', 'false'); button.title = '进入角色漫游'; $('#walk-label').textContent = '漫游';

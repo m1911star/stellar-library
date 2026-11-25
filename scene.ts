@@ -2,11 +2,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeStatic } from './rigs/static-merge';
-import { EXHIBITS } from './exhibits';
+import { EXHIBITS, SECTORS, OBSERVATION_RING, exhibitPosition, type SectorId } from './exhibits';
 
 type Artifact = {
   root: THREE.Group; halo: THREE.Mesh; trimMaterial: THREE.MeshStandardMaterial;
-  coverTexture: THREE.CanvasTexture; phase: number; baseRotation: number;
+  coverTexture: THREE.CanvasTexture; phase: number; baseRotation: number; baseY: number; floorY: number;
 };
 /** An instanced box: position, scale, optional yaw and instance colour. */
 type Row = [x: number, y: number, z: number, w: number, h: number, d: number, angle?: number, color?: string];
@@ -23,7 +23,7 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   const occluders: THREE.Object3D[] = [], pickables: THREE.Mesh[] = [], artifacts: Artifact[] = [], rings: THREE.Group[] = [];
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   const dummy = new THREE.Object3D(), instanceColor = new THREE.Color();
-  let seed = 2186, time = 0, selected = -1, bookCount = 0;
+  let seed = 2186, time = 0, selected = -1, bookCount = 0, activeSector: SectorId | null = null;
   const random = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
   const between = (a: number, b: number) => a + (b - a) * random();
   const standard = (color: THREE.ColorRepresentation, roughness = 0.5, metalness = 0.3) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
@@ -228,8 +228,9 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   ring(16.1, 60.48, brightLine); ring(28, 57.6, ink, scene, START, END);
 
   // The suspended observation ring has three explicitly connected approach bridges.
-  const gallery = mesh(annulus(11.8, 16.2, 0.38), metal, scene, 0, STORY * 3 + 0.18, 0); occluders.push(gallery);
-  ring(11.84, STORY * 3 + 0.62, brightLine); ring(16.14, STORY * 3 + 0.64, ink);
+  // A wider observation deck leaves an inner walking lane around the two upper exhibits.
+  const gallery = mesh(annulus(OBSERVATION_RING.inner, OBSERVATION_RING.outer, 0.38), metal, scene, 0, OBSERVATION_RING.floor - 0.39, 0); occluders.push(gallery);
+  ring(OBSERVATION_RING.inner + 0.04, OBSERVATION_RING.floor + 0.05, brightLine); ring(OBSERVATION_RING.outer - 0.06, OBSERVATION_RING.floor + 0.07, ink);
   for (const a of [-1.55, -0.12, 1.52]) {
     const bridge = new THREE.Group(); bridge.rotation.y = -a;
     bridge.position.set(Math.sin(a) * 28.2, STORY * 3 + 0.18, -Math.cos(a) * 28.2); scene.add(bridge);
@@ -243,9 +244,9 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   }
   for (let i = 0; i < 64; i++) {
     const a = i / 64 * TAU;
-    for (const r of [11.9, 16.0]) box(scene, edge, Math.sin(a) * r, STORY * 3 + 1.24, -Math.cos(a) * r, 0.045, 1.22, 0.045);
+    for (const r of [OBSERVATION_RING.inner + 0.1, OBSERVATION_RING.outer - 0.2]) box(scene, edge, Math.sin(a) * r, OBSERVATION_RING.floor + 0.67, -Math.cos(a) * r, 0.045, 1.22, 0.045);
   }
-  ring(11.9, STORY * 3 + 1.86, ink); ring(16.0, STORY * 3 + 1.86, ink);
+  ring(OBSERVATION_RING.inner + 0.1, OBSERVATION_RING.floor + 1.29, ink); ring(OBSERVATION_RING.outer - 0.2, OBSERVATION_RING.floor + 1.29, ink);
   person(scene, -14.8, STORY * 3 + 0.57, 2.5, 1.2);
 
   // Reading plaza: terminals, chairs and page blocks stay legible from the close view.
@@ -314,18 +315,31 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   mesh(new THREE.CylinderGeometry(1.5, 2.25, 18.5, 48, 1, true), beamMaterial, scene, 0, 12.0, 0);
   ring(2.2, 4.0, brightLine);
 
-  // Six physical books. Their list buttons and mesh selections refer to the same stable IDs.
-  const artifactAngles = [2.80, -2.82, 2.03, -2.03, 1.28, -1.28];
+  // Holographic wayfinding is visual-only; each sector owns its colour, arc and bilingual sign.
+  const sectorMarkers = SECTORS.map(sector => {
+    const material = new THREE.LineBasicMaterial({ color: new THREE.Color(sector.color).multiplyScalar(1.4), transparent: true, opacity: 0.55 });
+    const from = sector.angle - sector.span / 2, to = sector.angle + sector.span / 2;
+    for (const radius of [sector.radius - 2.2, sector.radius + 2.2]) ring(radius, sector.floor + 0.04, material, scene, from, to);
+    for (const angle of [from, to]) line([sector.radius - 2.2, sector.radius + 2.2].map(radius => new THREE.Vector3(Math.sin(angle) * radius, sector.floor + 0.04, -Math.cos(angle) * radius)), material);
+    const beacon = new THREE.Group(); beacon.name = `sector-${sector.id}`;
+    beacon.position.set(Math.sin(sector.angle) * (sector.radius + 2.2), sector.floor, -Math.cos(sector.angle) * (sector.radius + 2.2));
+    beacon.rotation.y = Math.PI - sector.angle; scene.add(beacon);
+    line([new THREE.Vector3(0, 0.05, 0), new THREE.Vector3(0, 4.75, 0)], material, beacon);
+    mesh(new THREE.PlaneGeometry(6.2, 0.62), new THREE.MeshBasicMaterial({ map: signTexture(`${sector.id} / ${sector.title}`, sector.color), side: THREE.DoubleSide, transparent: true, opacity: 0.9 }), beacon, 0, 5.45, 0);
+    mesh(new THREE.PlaneGeometry(6.2, 0.38), new THREE.MeshBasicMaterial({ map: signTexture(sector.english, sector.color), side: THREE.DoubleSide, transparent: true, opacity: 0.86 }), beacon, 0, 4.92, 0);
+    return { id: sector.id, color: new THREE.Color(sector.color), material };
+  });
+
+  // Stable IDs and sector-local placement replace the six-slot angle array.
   EXHIBITS.forEach((record, i) => {
-    const a = artifactAngles[i], radius = i < 2 ? 17.2 : 20.6;
-    const x = Math.sin(a) * radius, z = -Math.cos(a) * radius;
-    const pedestal = new THREE.Group(); pedestal.position.set(x, 0.2, z); scene.add(pedestal);
+    const { x, y, z, angle } = exhibitPosition(record);
+    const pedestal = new THREE.Group(); pedestal.position.set(x, y + 0.07, z); scene.add(pedestal);
     mesh(new THREE.CylinderGeometry(1.28, 1.6, 0.33, 40), metal, pedestal, 0, 0.17, 0);
     mesh(new THREE.CylinderGeometry(0.7, 1.13, 1.65, 8), metal, pedestal, 0, 1.13, 0);
     mesh(new THREE.CylinderGeometry(1.16, 0.8, 0.17, 40), brass, pedestal, 0, 2.02, 0);
     const trimMaterial = new THREE.MeshStandardMaterial({ color: record.color, emissive: record.color, emissiveIntensity: 2.0, roughness: 0.3 });
     const pad = mesh(new THREE.TorusGeometry(1.03, 0.026, 6, 48), trimMaterial, pedestal, 0, 2.15, 0); pad.rotation.x = Math.PI / 2;
-    const root = new THREE.Group(); root.position.set(x, 4.1, z); root.rotation.y = 0.16 + i * 0.36; scene.add(root);
+    const root = new THREE.Group(); root.name = record.id; root.position.set(x, y + 3.97, z); root.rotation.y = Math.PI - angle; scene.add(root);
     const coverMaterial = standard(record.color, 0.34, 0.5);
     box(root, paper, 0, 0, 0, 1.8, 2.66, 0.42);
     for (const side of [-1, 1]) box(root, coverMaterial, 0, 0, side * 0.265, 2.04, 2.92, 0.055);
@@ -356,7 +370,7 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
     const proxy = mesh(new THREE.BoxGeometry(2.22, 3.08, 0.73), new THREE.MeshBasicMaterial({ visible: false }), root);
     proxy.userData.artifactIndex = i; pickables.push(proxy);
     mergeStatic(root, { keep: new Set([proxy]) });
-    artifacts.push({ root, halo, trimMaterial, coverTexture: texture, phase: i * 1.2, baseRotation: root.rotation.y });
+    artifacts.push({ root, halo, trimMaterial, coverTexture: texture, phase: i * 1.2, baseRotation: root.rotation.y, baseY: root.position.y, floorY: y });
   });
 
   // Far field: faint stars and a single crescent world, with no remote textures.
@@ -391,9 +405,20 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
     cyan.color.set(warm ? '#f4d4a0' : '#a0e5da'); cyan.emissive.set(warm ? '#eaba79' : '#66d6d1');
     portalLights.forEach(light => { light.color.set(warm ? '#f2c58a' : '#72d5dc'); light.intensity = warm ? 320 : 240; });
   }
-  function select(index: number) {
-    selected = index;
-    artifacts.forEach((artifact, i) => { artifact.halo.visible = i === index; artifact.trimMaterial.emissiveIntensity = i === index ? 3.5 : 2.0; });
+  function highlight() {
+    sectorMarkers.forEach(marker => {
+      marker.material.opacity = marker.id === activeSector ? 0.95 : 0.55;
+      marker.material.color.copy(marker.color).multiplyScalar(marker.id === activeSector ? 2.8 : 1.4);
+    });
+    artifacts.forEach((artifact, i) => {
+      const lit = i === selected || EXHIBITS[i].sector === activeSector;
+      artifact.halo.visible = lit; artifact.trimMaterial.emissiveIntensity = lit ? 3.5 : 2.0;
+    });
+  }
+  function select(index: number) { selected = index; highlight(); }
+  function selectSector(id: SectorId | null) {
+    if (activeSector === id) return;
+    activeSector = id; highlight();
   }
   function update(dt: number) {
     if (dt <= 0) return false;
@@ -403,7 +428,8 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
     rings.forEach((orbit, i) => { orbit.rotation.y = i * 0.5 + time * (0.04 + i * 0.025); });
     dustCloud.rotation.y = time * 0.007;
     artifacts.forEach((artifact, i) => {
-      artifact.root.position.y = 4.1 + Math.sin(time * 0.7 + artifact.phase) * 0.17;
+      artifact.root.position.y = artifact.baseY + Math.sin(time * 0.7 + artifact.phase) * 0.17;
+      if (EXHIBITS[i].sector === activeSector) artifact.trimMaterial.emissiveIntensity = 3.5 + Math.sin(time * 1.4) * 0.3;
       // Selected objects hold their cover toward the viewer instead of spinning out of view.
       if (i !== selected) artifact.root.rotation.y = artifact.baseRotation + Math.sin(time * 0.19 + artifact.phase) * 0.23;
     });
@@ -417,5 +443,5 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
     });
     for (const resource of resources) resource.dispose();
   }
-  return { scene, update, dispose, setWarm, select, artifacts, pickables, occluders, stats: { books: bookCount, levels: LEVELS, artifacts: EXHIBITS.length } };
+  return { scene, update, dispose, setWarm, select, selectSector, artifacts, pickables, occluders, stats: { books: bookCount, levels: LEVELS, artifacts: EXHIBITS.length } };
 }

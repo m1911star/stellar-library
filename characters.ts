@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { OBSERVATION_RING, sectorAt } from './exhibits';
 
 type Point = { x: number; z: number };
 type Zone = {
   id: string; label: string; y: number; inner: number; outer: number;
-  start: THREE.Vector2; heading: number; minAngle?: number; maxAngle?: number; artifacts?: boolean;
+  start: THREE.Vector2; heading: number; minAngle?: number; maxAngle?: number;
   bridge?: { angle: number; minAlong: number; maxAlong: number; halfWidth: number };
 };
 type Body = { mesh: THREE.InstancedMesh; used: number; playerStart: number };
@@ -36,7 +37,7 @@ const bridgeZone = (angle: number, label: string): Zone => ({
 });
 const groundZone: Zone = {
   id: 'ground', label: '地面中庭', y: 0.13, inner: 12.8, outer: 34.2,
-  start: new THREE.Vector2(0, 23), heading: Math.PI, artifacts: true,
+  start: new THREE.Vector2(0, 23), heading: Math.PI,
 };
 const zones: Zone[] = [
   groundZone,
@@ -47,11 +48,11 @@ const zones: Zone[] = [
     start: new THREE.Vector2(0, -39.8), heading: 0, minAngle: ARCHIVE_START, maxAngle: ARCHIVE_END,
   })),
   bridgeZone(-1.55, 'A'), bridgeZone(-0.12, 'B'), bridgeZone(1.52, 'C'),
-  { id: 'observation-ring', label: '观景环 · 04', y: STORY * 3 + 0.57, inner: 12.4, outer: 15.5, start: new THREE.Vector2(0, -14), heading: 0 },
+  { id: 'observation-ring', label: '观景环 · 04', y: OBSERVATION_RING.floor, inner: OBSERVATION_RING.inner + 0.6, outer: OBSERVATION_RING.outer - 0.7, start: new THREE.Vector2(0, 16), heading: Math.PI },
 ];
 
 /** One player and six ambient visitors, with kinematic support on authored walkable surfaces. */
-export function createCharacters({ scene, artifactPositions }: { scene: THREE.Scene; artifactPositions: Point[] }) {
+export function createCharacters({ scene, artifactPositions }: { scene: THREE.Scene; artifactPositions: (Point & { y: number })[] }) {
   const npcStarts: Point[] = [
     { x: -5, z: 21 }, { x: 7, z: 22 }, { x: -24, z: 16 },
     { x: 25, z: 12 }, { x: -20, z: -18 }, { x: 12, z: -27 },
@@ -132,18 +133,17 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
     if (zone.minAngle !== undefined) angle = Math.max(zone.minAngle, angle);
     if (zone.maxAngle !== undefined) angle = Math.min(zone.maxAngle, angle);
     setPolar(point, angle, radius);
-    if (zone.artifacts) {
-      for (const obstacle of obstacles) {
-        temp.set(point.x - obstacle.x, point.y - obstacle.z);
-        const minimum = obstacle.radius + BODY_RADIUS;
-        if (temp.lengthSq() < minimum * minimum) {
-          if (temp.lengthSq() < 1e-8) temp.set(1, 0); else temp.normalize();
-          point.set(obstacle.x + temp.x * minimum, obstacle.z + temp.y * minimum);
-        }
+    for (const obstacle of obstacles) {
+      if (Math.abs(obstacle.y - zone.y) >= 0.5) continue;
+      temp.set(point.x - obstacle.x, point.y - obstacle.z);
+      const minimum = obstacle.radius + BODY_RADIUS;
+      if (temp.lengthSq() < minimum * minimum) {
+        if (temp.lengthSq() < 1e-8) temp.set(1, 0); else temp.normalize();
+        point.set(obstacle.x + temp.x * minimum, obstacle.z + temp.y * minimum);
       }
-      radius = THREE.MathUtils.clamp(point.length(), zone.inner + BODY_RADIUS, zone.outer - BODY_RADIUS);
-      setPolar(point, polarAngle(point), radius);
     }
+    radius = THREE.MathUtils.clamp(point.length(), zone.inner + BODY_RADIUS, zone.outer - BODY_RADIUS);
+    setPolar(point, polarAngle(point), radius);
     return point;
   }
 
@@ -157,7 +157,7 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
     const radius = point.length(), angle = polarAngle(point);
     if (radius < zone.inner + BODY_RADIUS || radius > zone.outer - BODY_RADIUS) return false;
     if (zone.minAngle !== undefined && angle < zone.minAngle || zone.maxAngle !== undefined && angle > zone.maxAngle) return false;
-    return !zone.artifacts || obstacles.every(obstacle => Math.hypot(point.x - obstacle.x, point.y - obstacle.z) >= obstacle.radius + BODY_RADIUS);
+    return obstacles.every(obstacle => Math.abs(obstacle.y - zone.y) >= 0.5 || Math.hypot(point.x - obstacle.x, point.y - obstacle.z) >= obstacle.radius + BODY_RADIUS);
   }
 
   function animate(actor: Actor, amount: number, dt: number) {
@@ -256,9 +256,9 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
   }
 
   function nearestArtifact(maxEdgeDistance = 2.2) {
-    if (!player.zone.artifacts) return -1;
     let nearest = -1, distance = Infinity;
     obstacles.forEach((obstacle, index) => {
+      if (Math.abs(obstacle.y - player.zone.y) >= 0.5) return;
       const edge = Math.hypot(player.position.x - obstacle.x, player.position.y - obstacle.z) - obstacle.radius;
       if (edge <= maxEdgeDistance && edge < distance) { nearest = index; distance = edge; }
     });
@@ -278,6 +278,8 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
       playerFacing: [Math.sin(player.heading), Math.cos(player.heading)] as [number, number],
       npcs: npcs.map(actor => [actor.position.x, actor.zone.y, actor.position.y] as [number, number, number]),
       nearestArtifact: nearestArtifact(),
+      sector: sectorAt(player.position.x, player.zone.y, player.position.y),
+      artifacts: obstacles.map(({ x, y, z, radius }) => ({ x, y, z, radius })),
       zone: { index: zoneIndex, id: player.zone.id, label: player.zone.label },
       zones: zones.map((zone, index) => ({ index, id: zone.id, label: zone.label, y: zone.y, kind: zone.bridge ? 'bridge' : 'annulus' })),
       supported: valid(player.position, player.zone),

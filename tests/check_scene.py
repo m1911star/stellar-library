@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 import platform
 import subprocess
 import tarfile
@@ -122,7 +123,13 @@ try:
         args = ['--use-angle=metal'] if platform.system() == 'Darwin' else ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
         # Decode and advance real media without requiring a physical CoreAudio/ALSA output device.
         args.append('--disable-audio-output')
-        browser = driver.chromium.launch(headless=True, args=args)
+        executable = os.environ.get('PLAYWRIGHT_CHROMIUM_EXECUTABLE')
+        if not executable:
+            cache = Path.home() / 'Library' / 'Caches' / 'ms-playwright'
+            candidates = sorted(cache.glob('chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell'), reverse=True)
+            if candidates:
+                executable = str(candidates[0])
+        browser = driver.chromium.launch(headless=True, args=args, **({'executable_path': executable} if executable else {}))
         try:
             context = browser.new_context(viewport={'width': 1440, 'height': 900}, device_scale_factor=1, reduced_motion='reduce')
             context.add_init_script(DRAW_COUNTER)
@@ -450,7 +457,13 @@ try:
                 angle = math.atan2(zone_state['player'][0], -zone_state['player'][2]); bounds = zone_state['bounds']
                 zone_states.append(zone_state)
                 if zone_state['zone']['id'] == 'archive-4': walk.screenshot(path=str(OUT / 'walk-upper.png'))
-                if zone_state['zone']['id'] == 'observation-ring': walk.screenshot(path=str(OUT / 'walk-observation.png'))
+                if zone_state['zone']['id'] == 'observation-ring':
+                    walk.screenshot(path=str(OUT / 'walk-observation.png'))
+                    check(zone_state['sector'] == 'VOY-C', 'Observation ring spawn registers the upper sector')
+                    check(zone_state['nearestArtifact'] in (2, 5), 'Upper-level observation ring exhibits are interactable without crossing floors')
+                    walk.keyboard.press('e'); walk.wait_for_selector('#book-detail[open]')
+                    check(walk.locator('html').get_attribute('data-selection') in ('A-003', 'A-006'), 'Pressing E on the observation ring opens an upper-level exhibit')
+                    walk.keyboard.press('Escape'); walk.wait_for_function('document.documentElement.dataset.view === "walk"')
                 check(zone_state['supported'] and abs(zone_state['player'][1] - zone_state['zones'][zone_index]['y']) < 1e-9 and bounds['inner'] <= radius <= bounds['outer'] and (bounds['minAngle'] is None or bounds['minAngle'] <= angle <= bounds['maxAngle']), f"Walkable zone is grounded inside its authored support: {zone_state['zone']['label']}")
             bridge_index = next(zone['index'] for zone in initial_walk['zones'] if zone['id'] == 'bridge-B')
             walk.locator('#walk-zone').select_option(str(bridge_index)); bridge_before = walk.evaluate('window.__viewer.getState().walk.player')
@@ -470,8 +483,9 @@ try:
             moving_npcs_before = walk.evaluate('window.__viewer.getState().walk.npcs'); walk.wait_for_timeout(1400)
             moving_npcs_after = walk.evaluate('window.__viewer.getState().walk.npcs')
             check(sum(math.dist(before, after) > 0.2 for before, after in zip(moving_npcs_before, moving_npcs_after)) >= 3, 'Resuming ambient motion makes multiple NPCs choose targets and walk')
-            artifact_centres = [(5.76, 16.21), (-5.44, 16.32), (18.47, 9.13), (-18.47, 9.13), (19.74, -5.91), (-19.74, -5.91)]
-            check(all(inner <= math.hypot(point[0], point[2]) <= outer and all(math.hypot(point[0] - x, point[2] - z) >= 2.42 for x, z in artifact_centres) for point in moving_npcs_after), 'Roaming NPC bodies stay on the floor and outside every artifact pedestal')
+            ground_artifacts = [(item['x'], item['z'], item['radius']) for item in initial_walk['artifacts'] if abs(item['y'] - initial_walk['zones'][0]['y']) < 0.5]
+            check(len(ground_artifacts) == 4, 'Four exhibits occupy the ground-floor sectors while two reside on the observation ring')
+            check(all(inner <= math.hypot(point[0], point[2]) <= outer and all(math.hypot(point[0] - x, point[2] - z) >= radius + 0.47 for x, z, radius in ground_artifacts) for point in moving_npcs_after), 'Roaming NPC bodies stay on the floor and outside every ground artifact pedestal')
             walk.screenshot(path=str(OUT / 'walk-npcs.png'))
             walk.locator('#control').click(); parked_npcs = walk.evaluate('window.__viewer.getState().walk.npcs'); walk.wait_for_timeout(300)
             check(walk.evaluate('window.__viewer.getState().walk.npcs') == parked_npcs, 'Scene pause parks NPC navigation without changing their state')

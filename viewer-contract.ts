@@ -1,10 +1,14 @@
 import type { PerspectiveCamera, WebGLRenderer } from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
+import type { SectorId } from './exhibits';
+
 type Views = Record<string, { position: number[]; target: number[] }>;
 type WalkState = {
   active: boolean; player: [number, number, number]; playerFacing: [number, number]; npcs: [number, number, number][];
-  nearestArtifact: number; zone: { index: number; id: string; label: string };
+  nearestArtifact: number; sector: SectorId | null;
+  artifacts: { x: number; y: number; z: number; radius: number }[];
+  zone: { index: number; id: string; label: string };
   zones: { index: number; id: string; label: string; y: number; kind: string }[]; supported: boolean;
   bounds: { inner: number; outer: number; minAngle: number | null; maxAngle: number | null };
 };

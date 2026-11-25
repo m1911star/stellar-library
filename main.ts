@@ -41,7 +41,7 @@ function start() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, portrait ? 1.4 : 1.65));
   const camera = new THREE.PerspectiveCamera(portrait ? 55 : 43, 1, 0.12, 1400);
   const world = createScene({ renderer });
-  const characters = createCharacters({ scene: world.scene, artifactPositions: world.artifacts.map(artifact => ({ x: artifact.root.position.x, z: artifact.root.position.z })) });
+  const characters = createCharacters({ scene: world.scene, artifactPositions: world.artifacts.map(artifact => ({ x: artifact.root.position.x, y: artifact.floorY, z: artifact.root.position.z })) });
   const post = createPostStack({ renderer, scene: world.scene, camera,
     bloom: { threshold: 1.2, strength: 0.65, radius: 0.65 }, vignette: 0.22,
     toneMapping: { mode: 'ACESFilmic', exposure: 1.05 },
@@ -63,7 +63,8 @@ function start() {
 
   const picking = createPicking({ canvas, camera, world, blocked: () => !!reader?.active || !!libraryPanel?.active || walk.active, onPick: index => showBook(index) });
   const walk = createWalkMode({ camera, canvas, rig, characters, detail, views: VIEWS, invalidate,
-    reading: () => !!reader?.active || !!libraryPanel?.active, clearPointer: picking.clear, restoreView: name => view(name, true), openArtifact: index => showBook(index) });
+    reading: () => !!reader?.active || !!libraryPanel?.active, clearPointer: picking.clear, restoreView: name => view(name, true), openArtifact: index => showBook(index),
+    onSectorChange: sector => { world.selectSector(sector); invalidate(); } });
 
   function view(name: string, smooth = false) {
     if (!isView(name)) return false;
