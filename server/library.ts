@@ -39,11 +39,16 @@ import type {
   ReadingStateUpdate,
 } from '../library-contract.ts';
 import { startPdfWorker, type PdfWorkerHandle } from './pdf-worker.ts';
+import { processEpub } from './epub-worker.ts';
 import { LibraryStore, type ProcessedDocument, type StoredVersion } from './store.ts';
 
 export const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 const WORKER_TIMEOUT_MS = 2 * 60 * 1_000;
-const UUID_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:pdf|part)$/i;
+const UUID_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:pdf|epub|part)$/i;
+
+function formatFromFilename(filename: string): 'pdf' | 'epub' {
+  return filename.toLowerCase().endsWith('.epub') ? 'epub' : 'pdf';
+}
 
 const METADATA_LIMITS: Record<keyof LibraryMetadata, number> = {
   title: 500,
@@ -197,14 +202,18 @@ function validateImportRequest(value: unknown): ImportRequest {
   }
   if (typeof record.filename !== 'string') throw new LibraryError(400, 'filename must be a string');
   const filename = record.filename.normalize('NFC');
+  const lower = filename.toLowerCase();
+  const isPdf = lower.endsWith('.pdf');
+  const isEpub = lower.endsWith('.epub');
+  const extLen = isEpub ? 5 : 4;
   if (
-    filename.length < 5 || filename.length > 255 ||
-    !filename.toLowerCase().endsWith('.pdf') ||
+    filename.length < extLen + 1 || filename.length > 255 ||
+    (!isPdf && !isEpub) ||
     filename.includes('/') || filename.includes('\\') ||
     /[\u0000-\u001f\u007f]/u.test(filename) ||
-    basename(filename, '.pdf').trim() === ''
+    filename.slice(0, -extLen).trim() === ''
   ) {
-    throw new LibraryError(400, 'filename must be a plain PDF filename');
+    throw new LibraryError(400, 'filename must be a plain PDF or EPUB filename');
   }
   if (!Number.isSafeInteger(record.bytes) || (record.bytes as number) < 1) {
     throw new LibraryError(400, 'bytes must be a positive integer');
@@ -226,6 +235,7 @@ function safeWorkerError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   if (
     message.startsWith('PDF ') ||
+    message.startsWith('EPUB ') ||
     message.startsWith('Import processing timed out') ||
     message.startsWith('PDF worker ')
   ) return message.slice(0, 500);
@@ -605,7 +615,12 @@ export class LocalLibrary {
         bytes += chunk.byteLength;
       }
       if (bytes !== job.bytes) throw new LibraryError(400, 'Uploaded bytes do not match the declared length');
-      if (prefixLength < 5 || !prefix.subarray(0, prefixLength).includes(Buffer.from('%PDF-'))) {
+      const format = formatFromFilename(job.filename);
+      if (format === 'epub') {
+        if (prefixLength < 4 || prefix[0] !== 0x50 || prefix[1] !== 0x4b) {
+          throw new LibraryError(400, 'Uploaded file does not have a valid EPUB/ZIP header');
+        }
+      } else if (prefixLength < 5 || !prefix.subarray(0, prefixLength).includes(Buffer.from('%PDF-'))) {
         throw new LibraryError(400, 'Uploaded file does not have a PDF header');
       }
       await file.sync();
@@ -658,11 +673,19 @@ export class LocalLibrary {
   fileResource(bookId: string, versionId?: string): LibraryFileResource {
     const version = this.#store.getVersion(bookId, versionId);
     if (version === undefined) throw new LibraryError(404, 'Book version not found');
+    const filename = version.format === 'epub' ? 'original.epub' : 'original.pdf';
     return {
-      path: join(this.#objectsDirectory, version.sha256, 'original.pdf'),
+      path: join(this.#objectsDirectory, version.sha256, filename),
       bytes: version.bytes,
       version,
     };
+  }
+
+  epubContentResource(bookId: string, versionId?: string): string {
+    const version = this.#store.getVersion(bookId, versionId);
+    if (version === undefined) throw new LibraryError(404, 'Book version not found');
+    if (version.format !== 'epub') throw new LibraryError(400, 'Book is not an EPUB document');
+    return join(this.#derivedDirectory, version.sha256, 'epub.json');
   }
 
   coverResource(bookId: string, versionId?: string): string {
@@ -775,24 +798,35 @@ export class LocalLibrary {
 
     let timeout: NodeJS.Timeout | undefined;
     try {
+      const format = formatFromFilename(input.filename);
+      const originalName = format === 'epub' ? 'original.epub' : 'original.pdf';
       // Only this instance owns the directory. Resume cleanly after interrupted atomic writes.
       for (const path of [
-        join(this.#objectsDirectory, input.sha256, `original.${id}.tmp`),
+        join(this.#objectsDirectory, input.sha256, `${originalName}.${id}.tmp`),
         join(this.#derivedDirectory, input.sha256, `cover.webp.${id}.tmp`),
         join(this.#derivedDirectory, input.sha256, `text.json.${id}.tmp`),
+        join(this.#derivedDirectory, input.sha256, `epub.json.${id}.tmp`),
       ]) {
         await unlink(path).catch(error => { if (!isMissing(error)) throw error; });
       }
-      const worker = startPdfWorker(incomingPath);
-      this.#activeWorker = worker;
-      const timedOut = new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => {
-          void worker.terminate();
-          reject(new Error('Import processing timed out after two minutes'));
-        }, WORKER_TIMEOUT_MS);
-        timeout.unref();
-      });
-      const result = await Promise.race([worker.promise, timedOut]);
+      let result;
+      let epubJson: string | undefined;
+      if (format === 'epub') {
+        const epubResult = await processEpub(incomingPath);
+        result = epubResult;
+        epubJson = epubResult.epubJson;
+      } else {
+        const worker = startPdfWorker(incomingPath);
+        this.#activeWorker = worker;
+        const timedOut = new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => {
+            void worker.terminate();
+            reject(new Error('Import processing timed out after two minutes'));
+          }, WORKER_TIMEOUT_MS);
+          timeout.unref();
+        });
+        result = await Promise.race([worker.promise, timedOut]);
+      }
       if (this.#closed) return;
 
       const objectDirectory = join(this.#objectsDirectory, input.sha256);
@@ -801,9 +835,9 @@ export class LocalLibrary {
         mkdir(objectDirectory, { recursive: true, mode: 0o700 }),
         mkdir(derivedDirectory, { recursive: true, mode: 0o700 }),
       ]);
-      const originalPath = join(objectDirectory, 'original.pdf');
+      const originalPath = join(objectDirectory, originalName);
       if (!await exists(originalPath)) {
-        const temporaryOriginal = join(objectDirectory, `original.${id}.tmp`);
+        const temporaryOriginal = join(objectDirectory, `${originalName}.${id}.tmp`);
         try {
           await copyFile(incomingPath, temporaryOriginal, fsConstants.COPYFILE_EXCL);
           await chmod(temporaryOriginal, 0o600);
@@ -822,9 +856,13 @@ export class LocalLibrary {
       }
       await atomicWrite(join(derivedDirectory, 'cover.webp'), result.cover, id);
       await atomicWrite(join(derivedDirectory, 'text.json'), result.textJson, id);
+      if (epubJson !== undefined) {
+        await atomicWrite(join(derivedDirectory, 'epub.json'), epubJson, id);
+      }
       if (this.#closed) return;
 
-      const filenameTitle = input.filename.slice(0, -4).trim();
+      const extLen = format === 'epub' ? 5 : 4;
+      const filenameTitle = input.filename.slice(0, -extLen).trim();
       const metadata: LibraryMetadata = {
         title: cleanInitialMetadata(result.metadata.title, METADATA_LIMITS.title) || filenameTitle,
         author: cleanInitialMetadata(result.metadata.author, METADATA_LIMITS.author),
@@ -837,6 +875,7 @@ export class LocalLibrary {
       };
       const document: ProcessedDocument = {
         sha256: input.sha256,
+        format,
         filename: input.filename,
         bytes: input.bytes,
         pageCount: result.pageCount,

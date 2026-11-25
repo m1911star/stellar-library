@@ -104,6 +104,29 @@ html[data-reading] .viewport:after{display:none}
 .reader-note-card p{margin:0;color:#9eb7b9;font-size:11px;line-height:1.5}
 .reader-note-actions{display:flex;justify-content:space-between;align-items:center;gap:6px}
 #reader .reader-note-actions button{min-height:30px;padding:4px 9px;font-size:11px}
+.epub-reader{position:absolute;inset:0;z-index:9;display:flex;flex-direction:column;background:#08131b;color:#e7f0ee}
+.epub-reader[data-theme="sepia"]{background:#f4ecd8;color:#352a1d}
+.epub-reader[data-theme="paper"]{background:#f8fafb;color:#1b242a}
+.epub-header,.epub-footer{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 28px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.epub-footer{border-bottom:0;border-top:1px solid var(--line);justify-content:center}
+.epub-heading h2{margin:4px 0;font-size:20px;font-weight:520}
+.epub-heading p{margin:0;font-size:11px;opacity:.75}
+.epub-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.epub-control{display:inline-flex;align-items:center;gap:6px;font-size:12px}
+.epub-reader button,.epub-reader select,.epub-reader a{min-height:38px;padding:6px 12px;border:1px solid #88bab844;border-radius:6px;background:rgba(16,38,48,0.68);color:inherit;text-decoration:none;font:inherit;font-size:12px}
+.epub-reader[data-theme="sepia"] button,.epub-reader[data-theme="sepia"] select,.epub-reader[data-theme="sepia"] a{background:#e7dbc0;border-color:#b8a37c}
+.epub-reader[data-theme="paper"] button,.epub-reader[data-theme="paper"] select,.epub-reader[data-theme="paper"] a{background:#e9eff2;border-color:#c4d0d6}
+.epub-body{flex:1;min-height:0;display:flex;overflow:hidden}
+.epub-toc{width:min(300px,80vw);overflow-y:auto;padding:14px;border-right:1px solid var(--line)}
+.epub-toc-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.epub-toc-list button{width:100%;text-align:left;justify-content:flex-start}
+.epub-toc-list button[aria-current="true"]{border-color:var(--cyan);color:var(--cyan)}
+.epub-content{flex:1;overflow-y:auto;padding:34px clamp(20px,6vw,72px) 64px;max-width:860px;margin:0 auto;line-height:1.88;outline:none}
+.epub-content h1,.epub-content h2,.epub-content h3{line-height:1.4;margin:1.2em 0 0.6em}
+.epub-content p{margin:0 0 1em;text-indent:0}
+.epub-content blockquote{margin:1em 0;padding:8px 16px;border-left:3px solid var(--gold);opacity:.88}
+.epub-loading{text-align:center;opacity:.7;margin-top:48px}
+#epub-progress{font-size:12px;opacity:.85;min-width:160px;text-align:center}
 /* Carry the same readable controls back into the existing archive, not a second visual system. */
 .book-item{min-height:38px;font-size:12px}.collection-tip{font-size:10px;color:#a2b8bd}.fiction-note{font-size:10px;color:#9fb5bc}
 .artifact-glyph{height:78px;margin:8px 0}.document-note{color:#cbded8}.primary{min-height:44px}.icon-button{min-width:40px;min-height:40px}

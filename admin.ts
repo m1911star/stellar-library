@@ -794,9 +794,12 @@ for (const eventName of ['dragleave', 'drop']) {
 }
 dom.dropZone.addEventListener('drop', event => {
   if (!connected || batchUploading) return;
-  const dropped = Array.from(event.dataTransfer?.files ?? []).filter(file => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
+  const dropped = Array.from(event.dataTransfer?.files ?? []).filter(file => {
+    const lower = file.name.toLowerCase();
+    return file.type === 'application/pdf' || file.type === 'application/epub+zip' || lower.endsWith('.pdf') || lower.endsWith('.epub');
+  });
   if (dropped.length === 0) {
-    setFeedback(dom.importFeedback, '请拖入 PDF 文件。', 'error');
+    setFeedback(dom.importFeedback, '请拖入 PDF 或 EPUB 文件。', 'error');
     return;
   }
   void uploadBatch(dropped);

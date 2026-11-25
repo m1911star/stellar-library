@@ -355,7 +355,24 @@ export async function createLibraryServer(options: {
       if (method !== 'GET' && method !== 'HEAD') return sendMethodNotAllowed(response, ['GET', 'HEAD']);
       const version = url.searchParams.get('version');
       const resource = library.fileResource(fileMatch[1], version === null ? undefined : version);
-      await servePdf(request, response, resource.path, resource.bytes);
+      if (resource.version.format === 'epub') {
+        await serveFile(request, response, resource.path, 'application/epub+zip', 'private, no-cache');
+      } else {
+        await servePdf(request, response, resource.path, resource.bytes);
+      }
+      return;
+    }
+    const epubMatch = /^\/api\/books\/([^/]+)\/epub$/u.exec(url.pathname);
+    if (epubMatch !== null) {
+      if (method !== 'GET' && method !== 'HEAD') return sendMethodNotAllowed(response, ['GET', 'HEAD']);
+      const version = url.searchParams.get('version');
+      await serveFile(
+        request,
+        response,
+        library.epubContentResource(epubMatch[1], version === null ? undefined : version),
+        'application/json; charset=utf-8',
+        'private, no-cache',
+      );
       return;
     }
     const coverMatch = /^\/api\/books\/([^/]+)\/cover$/u.exec(url.pathname);

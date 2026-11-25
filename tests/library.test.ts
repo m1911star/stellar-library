@@ -449,3 +449,118 @@ test('cross-book FTS5 search finds 2-char and 3-char CJK queries and cleans up o
     assert.equal(afterDelete.hits.length, 0);
   });
 });
+
+function buildStoredZip(files: Array<{ name: string; content: string | Buffer }>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const file of files) {
+    const nameBytes = Buffer.from(file.name, 'utf8');
+    const dataBytes = Buffer.isBuffer(file.content) ? file.content : Buffer.from(file.content, 'utf8');
+
+    const local = Buffer.alloc(30 + nameBytes.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(0, 8); // stored (no compression)
+    local.writeUInt32LE(0, 14);
+    local.writeUInt32LE(dataBytes.length, 18);
+    local.writeUInt32LE(dataBytes.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    local.writeUInt16LE(0, 28);
+    nameBytes.copy(local, 30);
+
+    const central = Buffer.alloc(46 + nameBytes.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt32LE(0, 16);
+    central.writeUInt32LE(dataBytes.length, 20);
+    central.writeUInt32LE(dataBytes.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt32LE(offset, 42);
+    nameBytes.copy(central, 46);
+
+    localParts.push(local, dataBytes);
+    centralParts.push(central);
+    offset += local.length + dataBytes.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
+function makeSampleEpub(unsafePath = false): Buffer {
+  return buildStoredZip([
+    { name: 'mimetype', content: 'application/epub+zip' },
+    {
+      name: 'META-INF/container.xml',
+      content: '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+    },
+    {
+      name: 'OEBPS/content.opf',
+      content: `<?xml version="1.0" encoding="utf-8"?>
+        <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:title>星际航行手记</dc:title>
+            <dc:creator>林远航</dc:creator>
+            <dc:language>zh-CN</dc:language>
+          </metadata>
+          <manifest>
+            <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+            <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+          </manifest>
+          <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
+        </package>`,
+    },
+    {
+      name: unsafePath ? '../evil.xhtml' : 'OEBPS/ch1.xhtml',
+      content: '<html><body><h1>第一章 启航</h1><p>跃迁引擎在静默星海点亮。</p><script>alert(1)</script></body></html>',
+    },
+    {
+      name: 'OEBPS/ch2.xhtml',
+      content: '<html><body><h1>第二章 回声</h1><p>我们在遥远轨道收到了来自地球的电报。</p></body></html>',
+    },
+  ]);
+}
+
+test('EPUB ingestion extracts sanitized chapters, enters FTS5 search, and rejects Zip Slip', async () => {
+  await isolated(async app => {
+    const validJob = await upload(app, 'voyage.epub', makeSampleEpub(false));
+    assert.equal(validJob.status, 'ready', validJob.error ?? '');
+    const book = await json<LibraryBook>(app, `/api/books/${validJob.bookId}`);
+    assert.equal(book.format, 'epub');
+    assert.equal(book.title, '星际航行手记');
+    assert.equal(book.author, '林远航');
+    assert.equal(book.pageCount, 2);
+
+    const epub = await json<{ chapters: Array<{ index: number; title: string; html: string }> }>(
+      app, `/api/books/${book.id}/epub`,
+    );
+    assert.equal(epub.chapters.length, 2);
+    assert.equal(epub.chapters[0].title, '第一章 启航');
+    assert.ok(!epub.chapters[0].html.includes('<script>'));
+
+    await json<LibraryBook>(app, `/api/books/${book.id}`, 'PATCH', { published: true });
+    const fts = await json<{ hits: Array<{ bookId: string; page: number }> }>(
+      app, `/api/search?q=${encodeURIComponent('跃迁引擎')}`,
+    );
+    assert.ok(fts.hits.some(hit => hit.bookId === book.id && hit.page === 1));
+
+    const badJob = await upload(app, 'evil.epub', makeSampleEpub(true));
+    assert.equal(badJob.status, 'failed');
+    assert.match(badJob.error ?? '', /unsafe path traversal/i);
+  });
+});

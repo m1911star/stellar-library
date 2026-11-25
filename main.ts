@@ -12,6 +12,7 @@ import { createPicking } from './picking';
 import { createWalkMode } from './walk-mode';
 import { installLayoutControls } from './layout-controls';
 import type { createReader } from './reader';
+import type { createEpubReader } from './reader-epub';
 import type { LibraryBook } from './library-contract';
 import type { installLibraryPanel } from './library-panel';
 
@@ -55,6 +56,9 @@ function start() {
   });
   let loop: RenderLoop | null = null, paused = reducedMotion.matches, warm = false, selected = -1;
   let reader: ReturnType<typeof createReader> | null = null, readerRequest = 0;
+  let epubReader: ReturnType<typeof createEpubReader> | null = null;
+  const anyReaderActive = () => !!reader?.active || !!epubReader?.active;
+  const closeAllReaders = () => { reader?.close(); epubReader?.close(); };
   let libraryPanel: ReturnType<typeof installLibraryPanel> | null = null;
   let libraryLoading: Promise<ReturnType<typeof installLibraryPanel>> | null = null;
   let libraryControls = true;
@@ -72,9 +76,9 @@ function start() {
   let displaySlots: SceneDisplaySlot[] = buildDisplaySlots([]);
   let syncGeneration = 0;
   const slotTitle = (index: number) => displaySlots[index]?.title ?? EXHIBITS[index]?.title ?? '';
-  const picking = createPicking({ canvas, camera, world, blocked: () => !!reader?.active || !!libraryPanel?.active || walk.active, getTitle: slotTitle, onPick: index => showBook(index) });
+  const picking = createPicking({ canvas, camera, world, blocked: () => anyReaderActive() || !!libraryPanel?.active || walk.active, getTitle: slotTitle, onPick: index => showBook(index) });
   const walk = createWalkMode({ camera, canvas, rig, characters, detail, views: VIEWS, invalidate,
-    reading: () => !!reader?.active || !!libraryPanel?.active, clearPointer: picking.clear, restoreView: name => view(name, true), openArtifact: index => showBook(index),
+    reading: () => anyReaderActive() || !!libraryPanel?.active, clearPointer: picking.clear, restoreView: name => view(name, true), openArtifact: index => showBook(index),
     getTitle: slotTitle,
     onSectorChange: sector => { world.selectSector(sector); invalidate(); } });
 
@@ -82,7 +86,7 @@ function start() {
     if (!isView(name)) return false;
     libraryPanel?.close();
     if (walk.active) walk.leave(false);
-    ++readerRequest; reader?.close();
+    ++readerRequest; closeAllReaders();
     if (detail.open) detail.close();
     document.documentElement.dataset.view = name;
     for (const button of document.querySelectorAll<HTMLElement>('[data-view]')) button.setAttribute('aria-pressed', String(button.dataset.view === name));
@@ -205,9 +209,20 @@ function start() {
   function readerInstance(create: typeof createReader) {
     return reader ??= create({ renderer, camera, controls: rig.controls, invalidate, onClose: () => { picking.clear(); resize(); } });
   }
+  function epubReaderInstance(create: typeof createEpubReader) {
+    return epubReader ??= create({ onClose: () => { picking.clear(); loop?.setActive(!document.hidden); resize(); } });
+  }
   async function readLibraryBook(book: LibraryBook, trigger: HTMLElement, initialPage?: number) {
     const request = ++readerRequest;
-    walk.clearInput(); picking.clear(); reader?.close();
+    walk.clearInput(); picking.clear(); closeAllReaders();
+    if (book.format === 'epub') {
+      const { createEpubReader } = await import('./reader-epub');
+      if (request !== readerRequest) return;
+      rig.settle();
+      loop?.setActive(false);
+      await epubReaderInstance(createEpubReader).open(book, trigger, initialPage);
+      return;
+    }
     const { createReader } = await import('./reader');
     if (request !== readerRequest) return;
     rig.settle();
@@ -252,6 +267,12 @@ function start() {
     const record = displaySlots[selected], artifact = world.artifacts[selected];
     const source = record?.document;
     if (!source) return;
+    if (record.source === 'library' && record.libraryBookId && record.format === 'epub') {
+      const { LibraryClient } = await import('./library-client');
+      const book = await new LibraryClient().book(record.libraryBookId);
+      await readLibraryBook(book, readButton);
+      return;
+    }
     const request = ++readerRequest;
     readButton.disabled = true;
     try {
@@ -304,6 +325,7 @@ function start() {
 
   document.addEventListener('keydown', event => {
     if (libraryPanel?.active) return;
+    if (epubReader?.active) { epubReader.keydown(event); return; }
     if (reader?.active) { reader.keydown(event); return; }
     if (event.key === 'Escape' && detail.open) { detail.close(); return; }
     if (walk.keydown(event)) return;
@@ -351,7 +373,7 @@ function start() {
   });
   addEventListener('pagehide', event => {
     if (event.persisted) { loop!.setActive(false); return; }
-    observer.disconnect(); reader?.dispose(); loop!.dispose(); post.dispose(); rig.dispose(); world.dispose(); renderer.dispose();
+    observer.disconnect(); reader?.dispose(); epubReader?.dispose(); loop!.dispose(); post.dispose(); rig.dispose(); world.dispose(); renderer.dispose();
   }, { once: true });
   addEventListener('pageshow', event => { if (event.persisted) loop!.setActive(!document.hidden && !libraryPanel?.active); });
   updateMotionControl(); document.documentElement.dataset.lighting = 'night'; layout.setSidebar(true);

@@ -17,24 +17,27 @@ export type ExhibitRecord = {
 export type SceneDisplaySlot = ExhibitRecord & {
   source: 'curated' | 'library';
   libraryBookId?: string;
+  format?: 'pdf' | 'epub';
   coverUrl?: string;
   pageCount?: number;
 };
 
 export function libraryBookToSlot(book: LibraryBook, fallback: ExhibitRecord): SceneDisplaySlot {
   const year = book.addedAt ? new Date(book.addedAt).getFullYear() : NaN;
+  const unit = book.format === 'epub' ? '章' : '页';
   return {
     id: fallback.id,
     sector: fallback.sector,
     color: fallback.color,
     source: 'library',
     libraryBookId: book.id,
+    format: book.format,
     coverUrl: book.coverUrl,
     pageCount: book.pageCount,
     title: book.title,
     english: (book.author || book.collection || 'PERSONAL ARCHIVE').toUpperCase(),
-    category: [book.collection, book.category].filter(Boolean).join(' · ') || '个人藏书 · PDF',
-    year: Number.isFinite(year) ? `${year} 入库 · ${book.pageCount} 页` : `${book.pageCount} 页`,
+    category: [book.collection, book.category].filter(Boolean).join(' · ') || `个人藏书 · ${book.format.toUpperCase()}`,
+    year: Number.isFinite(year) ? `${year} 入库 · ${book.pageCount} ${unit}` : `${book.pageCount} ${unit}`,
     description: book.description || `来自本机个人书库的真实藏书《${book.title}》，可直接在此翻阅。`,
     document: {
       bookId: book.id,

@@ -40,16 +40,16 @@
         <div class="primary-column">
           <section class="panel" aria-labelledby="import-title">
             <header class="section-header">
-              <div><p class="eyebrow">INGEST</p><h2 id="import-title">导入 PDF</h2></div>
+              <div><p class="eyebrow">INGEST</p><h2 id="import-title">导入 PDF / EPUB</h2></div>
               <span class="section-note">逐个上传 · 后台解析</span>
             </header>
             <form id="import-form">
               <fieldset id="import-fieldset">
-                <legend class="sr-only">选择一个或多个 PDF 文件</legend>
+                <legend class="sr-only">选择一个或多个 PDF 或 EPUB 文件</legend>
                 <label id="drop-zone" class="file-picker" for="import-files">
-                  <span>拖拽 PDF 到此处，或点击选择文件</span>
+                  <span>拖拽 PDF / EPUB 到此处，或点击选择文件</span>
                   <small>支持一次拖入多本；每本独立显示进度和错误</small>
-                  <input id="import-files" name="files" type="file" accept="application/pdf,.pdf" multiple required />
+                  <input id="import-files" name="files" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub" multiple required />
                 </label>
                 <button id="start-import" class="primary-button" type="submit">开始顺序上传</button>
               </fieldset>
@@ -158,8 +158,8 @@
                 <fieldset id="version-fieldset">
                   <legend>上传新版本</legend>
                   <p>新文件解析成功前会继续使用当前版本；上传失败不会影响旧书。</p>
-                  <label for="version-file">替换用 PDF
-                    <input id="version-file" name="versionFile" type="file" accept="application/pdf,.pdf" required />
+                  <label for="version-file">替换用 PDF / EPUB
+                    <input id="version-file" name="versionFile" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub" required />
                   </label>
                   <button id="upload-version" type="submit">上传并后台处理</button>
                 </fieldset>

@@ -1,4 +1,4 @@
-import type { Annotation, AnnotationCreate, AnnotationUpdate, BatchBookResult, BatchBookUpdate, Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, FullTextSearchResult, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
+import type { Annotation, AnnotationCreate, AnnotationUpdate, BatchBookResult, BatchBookUpdate, Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, EpubBookContent, FullTextSearchResult, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
 
 const SERVICE_HINT = '本地书库服务未连接。请运行 npm run dev，或 npm run build 后运行 npm start。';
 
@@ -48,6 +48,10 @@ export class LibraryClient {
   }
 
   book(id: string) { return this.request<LibraryBook>(`books/${encodeURIComponent(id)}`); }
+  epubContent(id: string, versionId?: string) {
+    const query = versionId ? `?version=${encodeURIComponent(versionId)}` : '';
+    return this.request<EpubBookContent>(`books/${encodeURIComponent(id)}/epub${query}`);
+  }
   updateBook(id: string, patch: BookUpdate) { return this.request<LibraryBook>(`books/${encodeURIComponent(id)}`, 'PATCH', patch); }
   async deleteBook(id: string): Promise<void> {
     this.session ??= await this.info();
@@ -109,7 +113,7 @@ export class LibraryClient {
       const request = new XMLHttpRequest();
       request.open('PUT', `/api/imports/${encodeURIComponent(id)}/file`);
       request.setRequestHeader('X-Library-Token', token);
-      request.setRequestHeader('Content-Type', 'application/pdf');
+      request.setRequestHeader('Content-Type', file.name.toLowerCase().endsWith('.epub') ? 'application/epub+zip' : 'application/pdf');
       request.responseType = 'json';
       request.upload.addEventListener('progress', event => { if (event.lengthComputable) onProgress?.(event.loaded / event.total); });
       request.addEventListener('load', () => {

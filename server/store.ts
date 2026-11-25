@@ -7,6 +7,7 @@ import type {
   Bookmark,
   BookPage,
   BookQuery,
+  DocumentFormat,
   FullTextHit,
   HighlightRect,
   ImportJob,
@@ -24,6 +25,7 @@ export type StoredVersion = {
   id: string;
   bookId: string;
   sha256: string;
+  format: DocumentFormat;
   filename: string;
   bytes: number;
   pageCount: number;
@@ -45,6 +47,7 @@ export type StoredImportInput = {
 
 export type ProcessedDocument = {
   sha256: string;
+  format: DocumentFormat;
   filename: string;
   bytes: number;
   pageCount: number;
@@ -55,7 +58,7 @@ export type ProcessedDocument = {
 const BOOK_SELECT = `
   SELECT b.id, b.title, b.author, b.description, b.language, b.category,
          b.collection, b.source_url, b.license, b.published, b.added_at,
-         b.updated_at, v.id AS version_id, v.filename, v.bytes, v.page_count,
+         b.updated_at, v.id AS version_id, v.format, v.filename, v.bytes, v.page_count,
          v.sha256, v.text_available
     FROM books b
     JOIN versions v ON v.id = b.current_version_id`;
@@ -87,6 +90,7 @@ function bookFromRow(row: SqlRow): LibraryBook {
     addedAt: text(row, 'added_at'),
     updatedAt: text(row, 'updated_at'),
     versionId,
+    format: (text(row, 'format') === 'epub' ? 'epub' : 'pdf') as DocumentFormat,
     filename: text(row, 'filename'),
     bytes: number(row, 'bytes'),
     pageCount: number(row, 'page_count'),
@@ -154,6 +158,7 @@ export class LibraryStore {
         id TEXT PRIMARY KEY,
         book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
         sha256 TEXT NOT NULL UNIQUE,
+        format TEXT NOT NULL DEFAULT 'pdf' CHECK (format IN ('pdf', 'epub')),
         filename TEXT NOT NULL,
         bytes INTEGER NOT NULL CHECK (bytes > 0),
         page_count INTEGER NOT NULL CHECK (page_count > 0),
@@ -211,6 +216,11 @@ export class LibraryStore {
         tokenize = 'trigram'
       );
     `);
+    // Migrate pre-EPUB databases cleanly by adding versions.format if missing.
+    const versionCols = (this.#db.prepare('PRAGMA table_info(versions)').all() as SqlRow[]).map(row => text(row, 'name'));
+    if (!versionCols.includes('format')) {
+      this.#db.exec("ALTER TABLE versions ADD COLUMN format TEXT NOT NULL DEFAULT 'pdf' CHECK (format IN ('pdf', 'epub'))");
+    }
   }
 
   #prepare(sql: string): StatementSync {
@@ -238,17 +248,18 @@ export class LibraryStore {
   getVersion(bookId: string, versionId?: string): StoredVersion | undefined {
     const row = versionId === undefined
       ? this.#prepare(`
-          SELECT v.id, v.book_id, v.sha256, v.filename, v.bytes, v.page_count, v.text_available
+          SELECT v.id, v.book_id, v.sha256, v.format, v.filename, v.bytes, v.page_count, v.text_available
             FROM books b JOIN versions v ON v.id = b.current_version_id
            WHERE b.id = ?`).get(bookId) as SqlRow | undefined
       : this.#prepare(`
-          SELECT id, book_id, sha256, filename, bytes, page_count, text_available
+          SELECT id, book_id, sha256, format, filename, bytes, page_count, text_available
             FROM versions WHERE id = ? AND book_id = ?`).get(versionId, bookId) as SqlRow | undefined;
     if (row === undefined) return undefined;
     return {
       id: text(row, 'id'),
       bookId: text(row, 'book_id'),
       sha256: text(row, 'sha256'),
+      format: (text(row, 'format') === 'epub' ? 'epub' : 'pdf') as DocumentFormat,
       filename: text(row, 'filename'),
       bytes: number(row, 'bytes'),
       pageCount: number(row, 'page_count'),
@@ -445,12 +456,13 @@ export class LibraryStore {
 
       this.#prepare(`
         INSERT INTO versions (
-          id, book_id, sha256, filename, bytes, page_count, text_available, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+          id, book_id, sha256, format, filename, bytes, page_count, text_available, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(
           versionId,
           bookId,
           document.sha256,
+          document.format,
           document.filename,
           document.bytes,
           document.pageCount,

@@ -9,12 +9,15 @@ export type LibraryMetadata = {
   license: string;
 };
 
+export type DocumentFormat = 'pdf' | 'epub';
+
 export type LibraryBook = LibraryMetadata & {
   id: string;
   published: boolean;
   addedAt: string;
   updatedAt: string;
   versionId: string;
+  format: DocumentFormat;
   filename: string;
   bytes: number;
   pageCount: number;
@@ -23,6 +26,16 @@ export type LibraryBook = LibraryMetadata & {
   coverUrl: string;
   rightsUrl: string;
   textAvailable: boolean;
+};
+
+export type EpubChapter = {
+  index: number;
+  title: string;
+  html: string;
+};
+export type EpubBookContent = {
+  version: 1;
+  chapters: EpubChapter[];
 };
 
 export type ImportStatus = 'uploading' | 'queued' | 'processing' | 'ready' | 'failed' | 'duplicate';
