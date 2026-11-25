@@ -118,27 +118,31 @@
         <button id="read-book" class="primary" type="button" hidden>开始阅读 PDF</button>
         <button id="next-book" class="next-book" type="button">下一件典藏 <svg><use href="#i-arrow"/></svg></button>
       </dialog>
-      <section id="reader" aria-labelledby="reader-title" aria-busy="false" data-state="closed" hidden>
+      <section id="reader" aria-labelledby="reader-title" aria-busy="false" data-state="closed" data-mode="3d" hidden>
         <header class="reader-header">
           <div><p class="eyebrow">READING ROOM / 真实 PDF</p><h2 id="reader-title"></h2><p id="reader-credit"></p></div>
           <div class="reader-header-actions">
+            <button id="reader-mode-toggle" type="button" aria-pressed="false" title="在 3D 翻页与可选字精读模式间切换">精读选字</button>
             <button id="reader-bookmark" type="button" aria-pressed="false" title="添加或移除当前页书签">☆ 书签</button>
-            <button id="reader-drawer-toggle" type="button" aria-controls="reader-drawer" aria-expanded="false" title="目录、书签与书内搜索">目录 · 搜索</button>
+            <button id="reader-drawer-toggle" type="button" aria-controls="reader-drawer" aria-expanded="false" title="目录、书签、笔记与书内搜索">目录 · 笔记</button>
             <button class="reader-music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false" aria-label="打开背景音乐">♪ 声景</button>
             <button id="reader-close" type="button">关闭阅读 <span aria-hidden="true">×</span></button>
           </div>
         </header>
-        <aside id="reader-drawer" class="reader-drawer" aria-label="目录、书签与搜索" hidden>
+        <div id="reader-clean-stage" class="reader-clean-stage" hidden></div>
+        <aside id="reader-drawer" class="reader-drawer" aria-label="目录、书签、笔记与搜索" hidden>
           <header class="reader-drawer-head">
             <div class="reader-tabs" role="tablist">
               <button type="button" role="tab" data-reader-tab="outline" aria-selected="true">目录</button>
               <button type="button" role="tab" data-reader-tab="bookmarks" aria-selected="false">书签</button>
-              <button type="button" role="tab" data-reader-tab="search" aria-selected="false">书内搜索</button>
+              <button type="button" role="tab" data-reader-tab="notes" aria-selected="false">笔记</button>
+              <button type="button" role="tab" data-reader-tab="search" aria-selected="false">搜索</button>
             </div>
             <button id="reader-drawer-close" type="button" aria-label="关闭阅读侧栏">×</button>
           </header>
           <div id="reader-tab-outline" class="reader-drawer-body" role="tabpanel"></div>
           <div id="reader-tab-bookmarks" class="reader-drawer-body" role="tabpanel" hidden></div>
+          <div id="reader-tab-notes" class="reader-drawer-body" role="tabpanel" hidden></div>
           <div id="reader-tab-search" class="reader-drawer-body" role="tabpanel" hidden>
             <form id="reader-search-form" class="reader-search-form">
               <input id="reader-search-input" type="search" placeholder="在当前书中搜索关键词" maxlength="200" />

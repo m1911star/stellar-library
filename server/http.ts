@@ -398,6 +398,23 @@ export async function createLibraryServer(options: {
       } else sendMethodNotAllowed(response, ['DELETE']);
       return;
     }
+    const annotationsMatch = /^\/api\/books\/([^/]+)\/annotations$/u.exec(url.pathname);
+    if (annotationsMatch !== null) {
+      if (method === 'GET') sendJson(response, 200, library.listAnnotations(annotationsMatch[1]));
+      else if (method === 'POST') sendJson(response, 201, library.createAnnotation(annotationsMatch[1], await readJson(request)));
+      else sendMethodNotAllowed(response, ['GET', 'POST']);
+      return;
+    }
+    const annotationItemMatch = /^\/api\/books\/([^/]+)\/annotations\/([^/]+)$/u.exec(url.pathname);
+    if (annotationItemMatch !== null) {
+      if (method === 'PATCH') sendJson(response, 200, library.updateAnnotation(annotationItemMatch[1], annotationItemMatch[2], await readJson(request)));
+      else if (method === 'DELETE') {
+        library.deleteAnnotation(annotationItemMatch[1], annotationItemMatch[2]);
+        response.writeHead(204, { 'Cache-Control': 'no-store' });
+        response.end();
+      } else sendMethodNotAllowed(response, ['PATCH', 'DELETE']);
+      return;
+    }
     const searchMatch = /^\/api\/books\/([^/]+)\/search$/u.exec(url.pathname);
     if (searchMatch !== null) {
       if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);

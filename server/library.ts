@@ -17,6 +17,8 @@ import {
 import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
+  Annotation,
+  AnnotationColor,
   BatchBookResult,
   BatchBookUpdate,
   Bookmark,
@@ -25,6 +27,7 @@ import type {
   BookSearchMatch,
   BookSearchResult,
   BookUpdate,
+  HighlightRect,
   ImportJob,
   ImportPage,
   ImportRequest,
@@ -403,6 +406,75 @@ export class LocalLibrary {
     this.getBook(bookId);
     if (!this.#store.deleteBookmark(bookId, bookmarkId)) {
       throw new LibraryError(404, 'Bookmark not found');
+    }
+  }
+
+  listAnnotations(bookId: string): Annotation[] {
+    this.getBook(bookId);
+    return this.#store.listAnnotations(bookId);
+  }
+
+  createAnnotation(bookId: string, body: unknown): Annotation {
+    const book = this.getBook(bookId);
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      throw new LibraryError(400, 'Annotation body must be a JSON object');
+    }
+    const candidate = body as Record<string, unknown>;
+    const rawPage = candidate.page;
+    if (typeof rawPage !== 'number' || !Number.isSafeInteger(rawPage) || rawPage < 1 || rawPage > book.pageCount) {
+      throw new LibraryError(400, `Annotation page must be an integer between 1 and ${book.pageCount}`);
+    }
+    if (!Array.isArray(candidate.rects) || candidate.rects.length === 0 || candidate.rects.length > 200) {
+      throw new LibraryError(400, 'Annotation rects must be a non-empty array');
+    }
+    const rects: HighlightRect[] = candidate.rects.map(item => {
+      if (typeof item !== 'object' || item === null) throw new LibraryError(400, 'Invalid highlight rect');
+      const r = item as Record<string, unknown>;
+      const x = Number(r.x), y = Number(r.y), w = Number(r.w), h = Number(r.h);
+      if (![x, y, w, h].every(v => Number.isFinite(v) && v >= 0 && v <= 1) || w <= 0 || h <= 0) {
+        throw new LibraryError(400, 'Highlight rect coordinates must be normalized in [0, 1]');
+      }
+      return { x, y, w, h };
+    });
+    if (typeof candidate.quote !== 'string') throw new LibraryError(400, 'Annotation quote must be a string');
+    const quote = candidate.quote.replaceAll('\0', '').trim().slice(0, 2000);
+    if (!quote) throw new LibraryError(400, 'Annotation quote cannot be empty');
+    const rawNote = candidate.note === undefined ? '' : candidate.note;
+    if (typeof rawNote !== 'string') throw new LibraryError(400, 'Annotation note must be a string');
+    const note = rawNote.replaceAll('\0', '').trim().slice(0, 5000);
+    const rawColor = candidate.color === undefined ? 'gold' : candidate.color;
+    if (rawColor !== 'gold' && rawColor !== 'cyan' && rawColor !== 'rose' && rawColor !== 'mint') {
+      throw new LibraryError(400, 'Annotation color must be gold, cyan, rose, or mint');
+    }
+    return this.#store.createAnnotation(book.id, { page: rawPage, rects, quote, note, color: rawColor as AnnotationColor });
+  }
+
+  updateAnnotation(bookId: string, annotationId: string, body: unknown): Annotation {
+    this.getBook(bookId);
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      throw new LibraryError(400, 'Annotation update body must be a JSON object');
+    }
+    const candidate = body as Record<string, unknown>;
+    const patch: { note?: string; color?: AnnotationColor } = {};
+    if (candidate.note !== undefined) {
+      if (typeof candidate.note !== 'string') throw new LibraryError(400, 'Annotation note must be a string');
+      patch.note = candidate.note.replaceAll('\0', '').trim().slice(0, 5000);
+    }
+    if (candidate.color !== undefined) {
+      if (candidate.color !== 'gold' && candidate.color !== 'cyan' && candidate.color !== 'rose' && candidate.color !== 'mint') {
+        throw new LibraryError(400, 'Annotation color must be gold, cyan, rose, or mint');
+      }
+      patch.color = candidate.color;
+    }
+    const updated = this.#store.updateAnnotation(bookId, annotationId, patch);
+    if (updated === undefined) throw new LibraryError(404, 'Annotation not found');
+    return updated;
+  }
+
+  deleteAnnotation(bookId: string, annotationId: string): void {
+    this.getBook(bookId);
+    if (!this.#store.deleteAnnotation(bookId, annotationId)) {
+      throw new LibraryError(404, 'Annotation not found');
     }
   }
 

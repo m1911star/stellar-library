@@ -1,4 +1,4 @@
-import type { BatchBookResult, BatchBookUpdate, Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
+import type { Annotation, AnnotationCreate, AnnotationUpdate, BatchBookResult, BatchBookUpdate, Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
 
 const SERVICE_HINT = '本地书库服务未连接。请运行 npm run dev，或 npm run build 后运行 npm start。';
 
@@ -73,6 +73,20 @@ export class LibraryClient {
       cache: 'no-store',
     });
     if (!response.ok) throw new Error(`删除书签失败（${response.status}）。`);
+  }
+  annotations(id: string) { return this.request<Annotation[]>(`books/${encodeURIComponent(id)}/annotations`); }
+  addAnnotation(id: string, input: AnnotationCreate) { return this.request<Annotation>(`books/${encodeURIComponent(id)}/annotations`, 'POST', input); }
+  updateAnnotation(id: string, annotationId: string, patch: AnnotationUpdate) {
+    return this.request<Annotation>(`books/${encodeURIComponent(id)}/annotations/${encodeURIComponent(annotationId)}`, 'PATCH', patch);
+  }
+  async deleteAnnotation(id: string, annotationId: string): Promise<void> {
+    this.session ??= await this.info();
+    const response = await fetch(`/api/books/${encodeURIComponent(id)}/annotations/${encodeURIComponent(annotationId)}`, {
+      method: 'DELETE',
+      headers: { 'X-Library-Token': this.session.token },
+      cache: 'no-store',
+    });
+    if (!response.ok) throw new Error(`删除批注失败（${response.status}）。`);
   }
   searchBook(id: string, q: string) {
     const search = new URLSearchParams({ q });

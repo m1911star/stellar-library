@@ -111,3 +111,28 @@ export type BatchBookUpdate = {
 export type BatchBookResult = {
   updated: number;
 };
+
+export type HighlightRect = { x: number; y: number; w: number; h: number };
+export type AnnotationColor = 'gold' | 'cyan' | 'rose' | 'mint';
+export type Annotation = {
+  id: string;
+  bookId: string;
+  page: number;
+  rects: HighlightRect[];
+  quote: string;
+  note: string;
+  color: AnnotationColor;
+  createdAt: string;
+  updatedAt: string;
+};
+export type AnnotationCreate = {
+  page: number;
+  rects: HighlightRect[];
+  quote: string;
+  note?: string;
+  color?: AnnotationColor;
+};
+export type AnnotationUpdate = {
+  note?: string;
+  color?: AnnotationColor;
+};

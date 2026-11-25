@@ -74,6 +74,36 @@ html[data-reading] .viewport:after{display:none}
 .reader-search-hit strong{color:var(--cyan);font-size:11px}
 .reader-search-hit span{color:#c5d8d6;line-height:1.5;font-size:11px}
 #reader #reader-bookmark[aria-pressed="true"]{border-color:var(--gold);color:var(--gold)}
+#reader #reader-mode-toggle[aria-pressed="true"]{border-color:var(--cyan);color:var(--cyan);background:#1b3e47}
+.reader-clean-stage{position:absolute;z-index:8;top:var(--reader-top,100px);bottom:var(--reader-bottom,180px);left:24px;right:24px;pointer-events:auto;background:#0a1822;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.clean-pdf-scroll{width:100%;height:100%;overflow:auto;padding:18px;display:flex;justify-content:center;align-items:flex-start}
+.clean-pdf-stage{display:flex;gap:18px;align-items:flex-start;justify-content:center;margin:0 auto}
+.clean-pdf-page{position:relative;background:#fff;box-shadow:0 16px 48px rgba(0,0,0,0.45);border-radius:3px;overflow:hidden;flex:none}
+.clean-highlight-layer{position:absolute;inset:0;pointer-events:none;z-index:2}
+.clean-highlight{position:absolute;border-radius:2px;mix-blend-mode:multiply}
+.clean-highlight--gold{background:rgba(244,205,94,0.46)}
+.clean-highlight--cyan{background:rgba(105,228,220,0.42)}
+.clean-highlight--mint{background:rgba(130,224,158,0.44)}
+.clean-highlight--rose{background:rgba(244,142,158,0.44)}
+.clean-text-layer{position:absolute;inset:0;z-index:3;line-height:1;text-align:initial;overflow:hidden;opacity:1}
+.clean-text-layer span,.clean-text-layer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
+.clean-text-layer ::selection{background:rgba(116,225,217,0.38)}
+.clean-selection-bar{position:absolute;z-index:12;display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid #8bd5ce77;border-radius:8px;background:#0c202bf2;box-shadow:0 12px 32px rgba(0,0,0,0.65);backdrop-filter:blur(12px)}
+.clean-color-row{display:flex;gap:5px;padding-right:4px;border-right:1px solid var(--line)}
+#reader .clean-color-row button{width:22px;height:22px;min-height:22px;padding:0;border-radius:50%;border:2px solid rgba(255,255,255,0.45)}
+#reader .clean-color-row button[data-hl-color="gold"]{background:#e6be56}
+#reader .clean-color-row button[data-hl-color="cyan"]{background:#63d9d2}
+#reader .clean-color-row button[data-hl-color="mint"]{background:#7fd89b}
+#reader .clean-color-row button[data-hl-color="rose"]{background:#e88799}
+#reader .clean-selection-bar>button{min-height:30px;padding:4px 10px;font-size:12px}
+.reader-note-card{padding:9px 10px;border:1px solid #84bbb824;border-radius:6px;background:#0f222c;display:grid;gap:6px}
+.reader-note-card blockquote{margin:0;padding-left:8px;border-left:3px solid var(--gold);color:#d7e7e4;font-size:12px;line-height:1.5}
+.reader-note-card[data-color="cyan"] blockquote{border-left-color:#63d9d2}
+.reader-note-card[data-color="mint"] blockquote{border-left-color:#7fd89b}
+.reader-note-card[data-color="rose"] blockquote{border-left-color:#e88799}
+.reader-note-card p{margin:0;color:#9eb7b9;font-size:11px;line-height:1.5}
+.reader-note-actions{display:flex;justify-content:space-between;align-items:center;gap:6px}
+#reader .reader-note-actions button{min-height:30px;padding:4px 9px;font-size:11px}
 /* Carry the same readable controls back into the existing archive, not a second visual system. */
 .book-item{min-height:38px;font-size:12px}.collection-tip{font-size:10px;color:#a2b8bd}.fiction-note{font-size:10px;color:#9fb5bc}
 .artifact-glyph{height:78px;margin:8px 0}.document-note{color:#cbded8}.primary{min-height:44px}.icon-button{min-width:40px;min-height:40px}

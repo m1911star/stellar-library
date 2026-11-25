@@ -383,3 +383,39 @@ test('batch updates and book deletion clean up orphan objects and derived files'
     assert.equal(remainingObject.isFile(), true);
   });
 });
+
+test('annotations CRUD persists highlight rects, notes, and colors', async () => {
+  await isolated(async app => {
+    const job = await upload(app, 'annotated.pdf', sample);
+    assert.equal(job.status, 'ready');
+    const bookId = job.bookId!;
+
+    const created = await json<{ id: string; page: number; quote: string; note: string; color: string; rects: Array<{ x: number }> }>(
+      app, `/api/books/${bookId}/annotations`, 'POST', {
+        page: 2,
+        rects: [{ x: 0.1, y: 0.2, w: 0.4, h: 0.05 }],
+        quote: '我喜欢看书',
+        note: '开篇第一句',
+        color: 'cyan',
+      },
+    );
+    assert.equal(created.color, 'cyan');
+    assert.equal(created.rects.length, 1);
+
+    const updated = await json<{ id: string; note: string; color: string }>(
+      app, `/api/books/${bookId}/annotations/${created.id}`, 'PATCH', { note: '修改后的笔记', color: 'rose' },
+    );
+    assert.equal(updated.note, '修改后的笔记');
+    assert.equal(updated.color, 'rose');
+
+    const listed = await json<Array<{ id: string }>>(app, `/api/books/${bookId}/annotations`);
+    assert.equal(listed.length, 1);
+
+    const deleted = await fetch(`${app.base}/api/books/${bookId}/annotations/${created.id}`, {
+      method: 'DELETE',
+      headers: { 'X-Library-Token': app.token },
+    });
+    assert.equal(deleted.status, 204);
+    assert.equal((await json<Array<unknown>>(app, `/api/books/${bookId}/annotations`)).length, 0);
+  });
+});

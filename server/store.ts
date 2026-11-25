@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import type {
+  Annotation,
+  AnnotationColor,
+  AnnotationCreate,
   Bookmark,
   BookPage,
   BookQuery,
+  HighlightRect,
   ImportJob,
   ImportPage,
   LibraryBook,
@@ -187,6 +191,18 @@ export class LibraryStore {
         created_at TEXT NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS bookmarks_book_page ON bookmarks(book_id, page ASC, created_at ASC);
+      CREATE TABLE IF NOT EXISTS annotations (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        page INTEGER NOT NULL CHECK (page >= 1),
+        rects_json TEXT NOT NULL,
+        quote TEXT NOT NULL,
+        note TEXT NOT NULL,
+        color TEXT NOT NULL CHECK (color IN ('gold', 'cyan', 'rose', 'mint')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS annotations_book_page ON annotations(book_id, page ASC, created_at ASC);
     `);
   }
 
@@ -533,6 +549,63 @@ export class LibraryStore {
 
   deleteBookmark(bookId: string, bookmarkId: string): boolean {
     const result = this.#prepare('DELETE FROM bookmarks WHERE id = ? AND book_id = ?').run(bookmarkId, bookId);
+    return Number(result.changes) > 0;
+  }
+
+  listAnnotations(bookId: string): Annotation[] {
+    return (this.#prepare(`
+      SELECT id, book_id, page, rects_json, quote, note, color, created_at, updated_at
+      FROM annotations WHERE book_id = ? ORDER BY page ASC, created_at ASC`).all(bookId) as SqlRow[])
+      .map(row => ({
+        id: text(row, 'id'),
+        bookId: text(row, 'book_id'),
+        page: number(row, 'page'),
+        rects: JSON.parse(text(row, 'rects_json')) as HighlightRect[],
+        quote: text(row, 'quote'),
+        note: text(row, 'note'),
+        color: text(row, 'color') as AnnotationColor,
+        createdAt: text(row, 'created_at'),
+        updatedAt: text(row, 'updated_at'),
+      }));
+  }
+
+  createAnnotation(bookId: string, input: Required<AnnotationCreate>): Annotation {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.#prepare(`
+      INSERT INTO annotations (id, book_id, page, rects_json, quote, note, color, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, bookId, input.page, JSON.stringify(input.rects), input.quote, input.note, input.color, now, now);
+    return {
+      id, bookId, page: input.page, rects: input.rects,
+      quote: input.quote, note: input.note, color: input.color,
+      createdAt: now, updatedAt: now,
+    };
+  }
+
+  updateAnnotation(bookId: string, annotationId: string, patch: { note?: string; color?: AnnotationColor }): Annotation | undefined {
+    const row = this.#prepare('SELECT * FROM annotations WHERE id = ? AND book_id = ?').get(annotationId, bookId) as SqlRow | undefined;
+    if (row === undefined) return undefined;
+    const note = patch.note ?? text(row, 'note');
+    const color = patch.color ?? (text(row, 'color') as AnnotationColor);
+    const now = new Date().toISOString();
+    this.#prepare('UPDATE annotations SET note = ?, color = ?, updated_at = ? WHERE id = ? AND book_id = ?')
+      .run(note, color, now, annotationId, bookId);
+    return {
+      id: annotationId,
+      bookId,
+      page: number(row, 'page'),
+      rects: JSON.parse(text(row, 'rects_json')) as HighlightRect[],
+      quote: text(row, 'quote'),
+      note,
+      color,
+      createdAt: text(row, 'created_at'),
+      updatedAt: now,
+    };
+  }
+
+  deleteAnnotation(bookId: string, annotationId: string): boolean {
+    const result = this.#prepare('DELETE FROM annotations WHERE id = ? AND book_id = ?').run(annotationId, bookId);
     return Number(result.changes) > 0;
   }
 
