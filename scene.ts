@@ -297,17 +297,36 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   const plaza = mesh(new THREE.CylinderGeometry(11.6, 12.1, 0.55, 96), metal, scene, 0, 0.44, 0);
   plaza.receiveShadow = true;
   ring(11.3, 0.75, brightLine); ring(6.8, 0.75); ring(5.3, 0.76);
+  const deskAnchors: THREE.Group[] = [];
   for (let i = 0; i < 8; i++) {
     const a = i / 8 * TAU, group = new THREE.Group(); scene.add(group);
     group.position.set(Math.sin(a) * 9.1, 0.75, -Math.cos(a) * 9.1); group.rotation.y = -a;
-    box(group, metal, 0, 0.67, 0, 2.05, 0.12, 1.15);
-    for (const x of [-0.77, 0.77]) box(group, brass, x, 0.31, 0, 0.075, 0.62, 0.83);
-    const screen = box(group, lowGlow, 0.24, 0.96, -0.17, 0.82, 0.52, 0.025); screen.rotation.x = -0.28;
-    box(group, paper, -0.47, 0.76, 0.18, 0.48, 0.055, 0.41);
-    box(group, metal, 0, 0.43, 1.09, 0.54, 0.09, 0.48);
-    box(group, metal, 0, 0.77, 1.28, 0.54, 0.61, 0.07);
-    box(group, brass, 0, 0.19, 1.09, 0.08, 0.4, 0.08);
+    const fallback = new THREE.Group(); fallback.name = 'desk-fallback'; group.add(fallback);
+    box(fallback, metal, 0, 0.67, 0, 2.05, 0.12, 1.15);
+    for (const x of [-0.77, 0.77]) box(fallback, brass, x, 0.31, 0, 0.075, 0.62, 0.83);
+    const screen = box(fallback, lowGlow, 0.24, 0.96, -0.17, 0.82, 0.52, 0.025); screen.rotation.x = -0.28;
+    box(fallback, paper, -0.47, 0.76, 0.18, 0.48, 0.055, 0.41);
+    box(fallback, metal, 0, 0.43, 1.09, 0.54, 0.09, 0.48);
+    box(fallback, metal, 0, 0.77, 1.28, 0.54, 0.61, 0.07);
+    box(fallback, brass, 0, 0.19, 1.09, 0.08, 0.4, 0.08);
+    deskAnchors.push(group);
   }
+  void assets.loadGltf('assets/models/reading-desk.glb').then(gltf => {
+    if (!gltf) return;
+    for (const anchor of deskAnchors) {
+      const fallback = anchor.getObjectByName('desk-fallback');
+      if (fallback) fallback.visible = false;
+      const clone = gltf.scene.clone(true);
+      clone.traverse(node => {
+        if (node instanceof THREE.Mesh) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+        }
+      });
+      anchor.add(clone);
+    }
+    onEnvironmentReady?.();
+  });
   person(scene, 7.9, 0.77, 2.3, -1.7);
   mesh(new THREE.CylinderGeometry(3.8, 4.8, 0.65, 64), brass, scene, 0, 1.04, 0);
   mesh(new THREE.CylinderGeometry(2.9, 3.7, 1.25, 64), metal, scene, 0, 1.8, 0);
@@ -443,7 +462,7 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
 
   // Hundreds of static trims, rails and inlays become one draw per material. Animated, pickable
   // and selection-toggled parts stay live; artifact roots already merged their own rigid parts.
-  mergeStatic(scene, { occluders, keep: new Set([floor, gallery, plaza, geodesic, corePoints, dustCloud, ...rings, ...artifacts.flatMap(artifact => [artifact.root, artifact.halo])]) });
+  mergeStatic(scene, { occluders, keep: new Set([floor, gallery, plaza, geodesic, corePoints, dustCloud, ...rings, ...deskAnchors, ...artifacts.flatMap(artifact => [artifact.root, artifact.halo])]) });
 
   function setWarm(warm: boolean) {
     envWarm = warm;

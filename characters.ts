@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OBSERVATION_RING, sectorAt } from './exhibits';
+import type { createAssetPipeline } from './assets-loader';
 
 type Point = { x: number; z: number };
 type Zone = {
@@ -18,6 +19,12 @@ type Actor = {
   heading: number;
   phase: number;
   zone: Zone;
+  color: string;
+  accent: string;
+  mixer?: THREE.AnimationMixer;
+  idleAction?: THREE.AnimationAction;
+  walkAction?: THREE.AnimationAction;
+  walkBlend: number;
   target?: THREE.Vector2;
   speed?: number;
   wait?: number;
@@ -52,7 +59,12 @@ const zones: Zone[] = [
 ];
 
 /** One player and six ambient visitors, with kinematic support on authored walkable surfaces. */
-export function createCharacters({ scene, artifactPositions }: { scene: THREE.Scene; artifactPositions: (Point & { y: number })[] }) {
+export function createCharacters({ scene, artifactPositions, assets, onReady }: {
+  scene: THREE.Scene;
+  artifactPositions: (Point & { y: number })[];
+  assets?: ReturnType<typeof createAssetPipeline>;
+  onReady?: () => void;
+}) {
   const npcStarts: Point[] = [
     { x: -5, z: 21 }, { x: 7, z: 22 }, { x: -24, z: 16 },
     { x: 25, z: 12 }, { x: -20, z: -18 }, { x: 12, z: -27 },
@@ -112,9 +124,8 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
     }
     if (isPlayer) {
       const marker = addMesh(root, ring, glow, [0, 0.035, 0]); marker.rotation.x = Math.PI / 2;
-      addMesh(root, box, glow, [0, 1.92, 0], [0.055, 0.18, 0.055]);
     }
-    return { root, position: zone.start.clone(), arms: arms as Actor['arms'], legs: legs as Actor['legs'], parts, heading: zone.heading, phase: 0, zone };
+    return { root, position: zone.start.clone(), arms: arms as Actor['arms'], legs: legs as Actor['legs'], parts, heading: zone.heading, phase: 0, zone, color, accent, walkBlend: 0 };
   }
 
   function polarAngle(point: THREE.Vector2) { return Math.atan2(point.x, -point.y); }
@@ -160,9 +171,21 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
     return obstacles.every(obstacle => Math.abs(obstacle.y - zone.y) >= 0.5 || Math.hypot(point.x - obstacle.x, point.y - obstacle.z) >= obstacle.radius + BODY_RADIUS);
   }
 
+  let usingRiggedModel = false;
+
   function animate(actor: Actor, amount: number, dt: number) {
     actor.phase += dt * (amount > 0 ? 8 : 2);
     const swing = Math.sin(actor.phase) * 0.62 * amount;
+    if (actor.mixer && actor.idleAction && actor.walkAction) {
+      const targetBlend = Math.min(1, Math.max(0, amount));
+      actor.walkBlend += (targetBlend - actor.walkBlend) * Math.min(1, dt * 10 || 1);
+      actor.walkAction.setEffectiveWeight(actor.walkBlend);
+      actor.idleAction.setEffectiveWeight(1 - actor.walkBlend);
+      actor.mixer.update(dt);
+      actor.root.position.set(actor.position.x, actor.zone.y, actor.position.y);
+      actor.root.updateMatrixWorld(true);
+      return;
+    }
     actor.legs[0].rotation.x = swing; actor.legs[1].rotation.x = -swing;
     actor.arms[0].rotation.x = -swing * 0.72; actor.arms[1].rotation.x = swing * 0.72;
     actor.root.position.set(actor.position.x, actor.zone.y + Math.abs(Math.sin(actor.phase)) * 0.025 * amount, actor.position.y);
@@ -194,9 +217,47 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
   const player = makeActor('#477d82', '#89e8dd', groundZone, true);
   function setPlayerVisible(visible: boolean) {
     player.root.visible = visible;
-    for (const { mesh, playerStart } of Object.values(bodies)) mesh.count = visible ? mesh.instanceMatrix.count : playerStart;
+    if (!usingRiggedModel) {
+      for (const { mesh, playerStart } of Object.values(bodies)) mesh.count = visible ? mesh.instanceMatrix.count : playerStart;
+    }
   }
   player.root.rotation.y = player.heading; setPlayerVisible(false); animate(player, 0, 0);
+
+  if (assets) {
+    void assets.loadGltf('assets/models/archivist.glb').then(gltf => {
+      if (!gltf) return;
+      const idleClip = gltf.animations.find(clip => clip.name === 'Idle') ?? gltf.animations[0];
+      const walkClip = gltf.animations.find(clip => clip.name === 'Walk') ?? gltf.animations[1] ?? idleClip;
+      if (!idleClip || !walkClip) return;
+
+      for (const actor of [...npcs, player]) {
+        const clone = gltf.scene.clone(true);
+        const coatMat = new THREE.MeshStandardMaterial({ color: actor.color, roughness: 0.56, metalness: 0.16 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: actor.accent, emissive: actor.accent, emissiveIntensity: 0.45, roughness: 0.36, metalness: 0.32 });
+        clone.traverse(node => {
+          if (!(node instanceof THREE.Mesh)) return;
+          node.castShadow = true;
+          const mat = node.material as THREE.Material | undefined;
+          if (mat?.name === 'SuitCoat') node.material = coatMat;
+          else if (mat?.name === 'SuitTrim') node.material = trimMat;
+        });
+        actor.root.add(clone);
+        const mixer = new THREE.AnimationMixer(clone);
+        const idleAction = mixer.clipAction(idleClip);
+        const walkAction = mixer.clipAction(walkClip);
+        idleAction.play();
+        walkAction.play();
+        walkAction.setEffectiveWeight(0);
+        mixer.update(actor.phase * 0.25);
+        actor.mixer = mixer;
+        actor.idleAction = idleAction;
+        actor.walkAction = walkAction;
+      }
+      usingRiggedModel = true;
+      for (const { mesh } of Object.values(bodies)) mesh.visible = false;
+      onReady?.();
+    });
+  }
   const savedPositions = new Map<number, THREE.Vector2>([[0, player.position.clone()]]);
   let seed = 7319;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
