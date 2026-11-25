@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { PdfPages, spreadPages, adjacentPage, pdfErrorMessage, type Layout, type PageTexture } from './pdf-pages';
+import { PdfPages, spreadPages, adjacentPage, pdfErrorMessage, type Layout, type OutlineEntry, type PageTexture } from './pdf-pages';
+import { LibraryClient } from './library-client';
+import type { Bookmark, ReadingLayout } from './library-contract';
 
 export type ReadingDocument = {
   bookId?: string;
@@ -21,6 +23,19 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   invalidate: () => void; onClose: () => void;
 }) {
   const panel = element('reader'), status = element('reader-status');
+  const drawer = element('reader-drawer');
+  const drawerToggle = element<HTMLButtonElement>('reader-drawer-toggle');
+  const bookmarkButton = element<HTMLButtonElement>('reader-bookmark');
+  const outlineContainer = element('reader-tab-outline');
+  const bookmarksContainer = element('reader-tab-bookmarks');
+  const searchResults = element('reader-search-results');
+  const searchStatus = element('reader-search-status');
+  const searchInput = element<HTMLInputElement>('reader-search-input');
+  const libraryClient = new LibraryClient();
+  let bookmarks: Bookmark[] = [];
+  let outlineItems: OutlineEntry[] = [];
+  let persistTimer: number | undefined;
+  let searchGeneration = 0;
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#08131b');
   const book = new THREE.Group(); book.rotation.x = -0.035; scene.add(book);
   const geometry = new THREE.PlaneGeometry(1, 1), boxGeometry = new THREE.BoxGeometry(1, 1, 1);
@@ -88,6 +103,189 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     element('reader-resource').textContent = `页面缓存 ${stats.count}/6 · ${(stats.bytes / 1048576).toFixed(1)}/48 MiB RGBA`;
     invalidate();
   }
+  function setDrawerOpen(openState: boolean) {
+    drawer.hidden = !openState;
+    drawerToggle.setAttribute('aria-expanded', String(openState));
+  }
+
+  function setDrawerTab(tab: 'outline' | 'bookmarks' | 'search') {
+    for (const button of drawer.querySelectorAll<HTMLButtonElement>('[data-reader-tab]')) {
+      button.setAttribute('aria-selected', String(button.dataset.readerTab === tab));
+    }
+    outlineContainer.hidden = tab !== 'outline';
+    bookmarksContainer.hidden = tab !== 'bookmarks';
+    element('reader-tab-search').hidden = tab !== 'search';
+    if (tab === 'search') searchInput.focus({ preventScroll: true });
+  }
+
+  function storageKey(prefix: string) {
+    const id = source?.bookId ?? source?.file ?? '';
+    return id ? `stellar-reader:${prefix}:${id}` : '';
+  }
+
+  function updateBookmarkButton() {
+    const activeBookmark = bookmarks.find(item => item.page === anchor);
+    bookmarkButton.setAttribute('aria-pressed', String(!!activeBookmark));
+    bookmarkButton.textContent = activeBookmark ? '★ 已加书签' : '☆ 书签';
+  }
+
+  function renderOutline() {
+    outlineContainer.replaceChildren();
+    if (!outlineItems.length) {
+      const empty = document.createElement('p');
+      empty.className = 'reader-drawer-hint';
+      empty.textContent = '这份 PDF 没有内嵌目录大纲，可直接使用页码跳转或书内搜索。';
+      outlineContainer.append(empty);
+      return;
+    }
+    const list = document.createElement('ul');
+    list.className = 'reader-drawer-list';
+    for (const entry of outlineItems) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'reader-drawer-item';
+      button.style.paddingLeft = `${10 + Math.min(entry.level, 4) * 14}px`;
+      const title = document.createElement('span'); title.textContent = entry.title;
+      const pageNum = document.createElement('small'); pageNum.textContent = `P.${entry.page}`;
+      button.append(title, pageNum);
+      button.addEventListener('click', () => { if (active) void show(entry.page); });
+      item.append(button); list.append(item);
+    }
+    outlineContainer.append(list);
+  }
+
+  function renderBookmarks() {
+    updateBookmarkButton();
+    bookmarksContainer.replaceChildren();
+    if (!bookmarks.length) {
+      const empty = document.createElement('p');
+      empty.className = 'reader-drawer-hint';
+      empty.textContent = '还没有书签。点击顶部“☆ 书签”保存当前页。';
+      bookmarksContainer.append(empty);
+      return;
+    }
+    const list = document.createElement('ul');
+    list.className = 'reader-drawer-list';
+    for (const mark of bookmarks) {
+      const item = document.createElement('li');
+      item.className = 'reader-bookmark-row';
+      const jump = document.createElement('button');
+      jump.type = 'button'; jump.className = 'reader-drawer-item';
+      const label = document.createElement('span'); label.textContent = mark.label;
+      const pageNum = document.createElement('small'); pageNum.textContent = `P.${mark.page}`;
+      jump.append(label, pageNum);
+      jump.addEventListener('click', () => { if (active) void show(mark.page); });
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'reader-bookmark-del';
+      remove.setAttribute('aria-label', `删除第 ${mark.page} 页书签`);
+      remove.textContent = '×';
+      remove.addEventListener('click', () => { void removeBookmark(mark.id); });
+      item.append(jump, remove); list.append(item);
+    }
+    bookmarksContainer.append(list);
+  }
+
+  function schedulePersistReadingState() {
+    if (!active || !source || total < 1) return;
+    clearTimeout(persistTimer);
+    const snapshotState = {
+      page: anchor,
+      layout: element<HTMLSelectElement>('reader-layout').value as ReadingLayout,
+      zoom,
+    };
+    const bookId = source.bookId;
+    const localKey = storageKey('state');
+    persistTimer = window.setTimeout(() => {
+      if (bookId) {
+        void libraryClient.saveReadingState(bookId, snapshotState).catch(() => {});
+      } else if (localKey) {
+        try { localStorage.setItem(localKey, JSON.stringify(snapshotState)); } catch {}
+      }
+    }, 280);
+  }
+
+  async function toggleBookmark() {
+    if (!active || !source || total < 1) return;
+    const existing = bookmarks.find(item => item.page === anchor);
+    if (existing) {
+      await removeBookmark(existing.id);
+      return;
+    }
+    const label = `第 ${anchor} 页`;
+    if (source.bookId) {
+      try {
+        const created = await libraryClient.addBookmark(source.bookId, anchor, label);
+        bookmarks = [...bookmarks, created].sort((a, b) => a.page - b.page);
+        renderBookmarks();
+      } catch {
+        status.textContent = '保存书签失败，请检查本机服务连接。';
+      }
+      return;
+    }
+    const created: Bookmark = {
+      id: `${Date.now()}-${anchor}`,
+      bookId: source.file,
+      page: anchor,
+      label,
+      createdAt: new Date().toISOString(),
+    };
+    bookmarks = [...bookmarks, created].sort((a, b) => a.page - b.page);
+    try { localStorage.setItem(storageKey('bookmarks'), JSON.stringify(bookmarks)); } catch {}
+    renderBookmarks();
+  }
+
+  async function removeBookmark(id: string) {
+    if (!source) return;
+    if (source.bookId) {
+      try {
+        await libraryClient.deleteBookmark(source.bookId, id);
+      } catch {
+        return;
+      }
+    }
+    bookmarks = bookmarks.filter(item => item.id !== id);
+    if (!source.bookId) {
+      try { localStorage.setItem(storageKey('bookmarks'), JSON.stringify(bookmarks)); } catch {}
+    }
+    renderBookmarks();
+  }
+
+  async function runBookSearch(query: string) {
+    const trimmed = query.trim();
+    const request = ++searchGeneration;
+    searchResults.replaceChildren();
+    if (!trimmed) {
+      searchStatus.textContent = '输入关键词搜索本书正文。';
+      return;
+    }
+    searchStatus.textContent = '正在搜索…';
+    try {
+      let matches: Array<{ page: number; snippet: string }> = [];
+      if (source?.bookId) {
+        const result = await libraryClient.searchBook(source.bookId, trimmed);
+        if (request !== searchGeneration || !active) return;
+        matches = result.matches;
+        if (!result.textAvailable && pages) matches = await pages.searchPages(trimmed);
+      } else if (pages) {
+        matches = await pages.searchPages(trimmed);
+      }
+      if (request !== searchGeneration || !active) return;
+      searchStatus.textContent = matches.length ? `找到 ${matches.length} 处匹配` : '本书正文中未找到匹配内容。';
+      for (const match of matches) {
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'reader-search-hit';
+        const header = document.createElement('strong'); header.textContent = `第 ${match.page} 页`;
+        const snippet = document.createElement('span'); snippet.textContent = match.snippet;
+        button.append(header, snippet);
+        button.addEventListener('click', () => { if (active) void show(match.page); });
+        searchResults.append(button);
+      }
+    } catch {
+      if (request === searchGeneration && active) searchStatus.textContent = '搜索中断或失败，请重试。';
+    }
+  }
+
   function state(value: string, message: string) {
     panel.dataset.state = value; status.textContent = message;
     panel.setAttribute('aria-busy', String(['loading', 'turning', 'dragging', 'opening', 'closing'].includes(value)));
@@ -225,6 +423,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     element('reader-page').textContent = `PDF ${numbers.join('–')} / ${total} 页`;
     element<HTMLInputElement>('reader-jump').value = String(anchor);
     element<HTMLInputElement>('reader-jump').removeAttribute('aria-invalid');
+    updateBookmarkButton();
+    schedulePersistReadingState();
     state('ready', readingHint());
     if (entranceWanted) {
       entranceWanted = false;
@@ -349,6 +549,9 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
 
   function close() {
     if (!active) return;
+    clearTimeout(persistTimer);
+    ++searchGeneration;
+    setDrawerOpen(false);
     if (drag) cancelGesture(true);
     pointers.clear(); travel = null; entranceWanted = false;
     active = false; ++generation; clearTurn();
@@ -400,6 +603,9 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     element<HTMLSelectElement>('reader-zoom').value = '1'; element<HTMLSelectElement>('reader-layout').value = 'auto';
     element<HTMLInputElement>('reader-pan-x').value = '0'; element<HTMLInputElement>('reader-pan-y').value = '100';
     element('reader-pan').hidden = true; layout = desiredLayout();
+    bookmarks = []; outlineItems = []; setDrawerOpen(false); setDrawerTab('outline');
+    searchInput.value = ''; searchStatus.textContent = ''; searchResults.replaceChildren();
+    renderOutline(); renderBookmarks();
     panel.dataset.page = '1'; panel.dataset.total = '0'; panel.dataset.pages = '[]';
     for (const key of ['textureCount', 'textureBytes', 'activeRenders', 'pendingTasks', 'peakBytes', 'peakPages', 'rendered']) panel.dataset[key] = '0';
     state('loading', '正在加载真实 PDF…'); element('reader-close').focus(); measureTools(); frame();
@@ -416,7 +622,48 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
         if (!active || request !== generation || pages !== owner) return;
         total = pdf.numPages; aspect = firstAspect;
         panel.dataset.total = String(total); element<HTMLInputElement>('reader-jump').max = String(total);
-        await show(1);
+        let initialPage = 1;
+        if (documentSource.bookId) {
+          const [savedState, savedBookmarks] = await Promise.all([
+            libraryClient.readingState(documentSource.bookId).catch(() => null),
+            libraryClient.bookmarks(documentSource.bookId).catch(() => []),
+          ]);
+          if (!active || request !== generation || pages !== owner) return;
+          bookmarks = savedBookmarks;
+          if (savedState) {
+            initialPage = THREE.MathUtils.clamp(savedState.page, 1, total);
+            element<HTMLSelectElement>('reader-layout').value = savedState.layout;
+            const zoomSelect = element<HTMLSelectElement>('reader-zoom');
+            if ([...zoomSelect.options].some(option => Number(option.value) === savedState.zoom)) {
+              zoomSelect.value = String(savedState.zoom);
+              zoom = savedState.zoom;
+              element('reader-pan').hidden = zoom === 1;
+            }
+          }
+        } else {
+          try {
+            const rawState = localStorage.getItem(storageKey('state'));
+            if (rawState) {
+              const parsed = JSON.parse(rawState) as { page?: number; layout?: ReadingLayout };
+              if (typeof parsed.page === 'number' && Number.isInteger(parsed.page)) {
+                initialPage = THREE.MathUtils.clamp(parsed.page, 1, total);
+              }
+              if (parsed.layout === 'auto' || parsed.layout === 'single' || parsed.layout === 'spread') {
+                element<HTMLSelectElement>('reader-layout').value = parsed.layout;
+              }
+            }
+            const rawBookmarks = localStorage.getItem(storageKey('bookmarks'));
+            if (rawBookmarks) bookmarks = JSON.parse(rawBookmarks) as Bookmark[];
+          } catch {}
+        }
+        renderBookmarks();
+        void owner.outline().then(items => {
+          if (active && request === generation && pages === owner) {
+            outlineItems = items;
+            renderOutline();
+          }
+        }).catch(() => {});
+        await show(initialPage);
       } catch (error) {
         if (active && request === generation) {
           entranceWanted = false;
@@ -517,6 +764,16 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); turn(event.key === 'ArrowLeft' ? -1 : 1); }
   }
   element('reader-close').addEventListener('click', requestClose);
+  drawerToggle.addEventListener('click', () => setDrawerOpen(Boolean(drawer.hidden)));
+  element('reader-drawer-close').addEventListener('click', () => setDrawerOpen(false));
+  bookmarkButton.addEventListener('click', () => { void toggleBookmark(); });
+  for (const tabButton of drawer.querySelectorAll<HTMLButtonElement>('[data-reader-tab]')) {
+    tabButton.addEventListener('click', () => setDrawerTab(tabButton.dataset.readerTab as 'outline' | 'bookmarks' | 'search'));
+  }
+  element('reader-search-form').addEventListener('submit', event => {
+    event.preventDefault();
+    void runBookSearch(searchInput.value);
+  });
   element('reader-prev').addEventListener('click', () => turn(-1));
   element('reader-next').addEventListener('click', () => turn(1));
   element('reader-jump-form').addEventListener('submit', event => {

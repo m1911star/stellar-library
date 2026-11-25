@@ -121,8 +121,33 @@
       <section id="reader" aria-labelledby="reader-title" aria-busy="false" data-state="closed" hidden>
         <header class="reader-header">
           <div><p class="eyebrow">READING ROOM / 真实 PDF</p><h2 id="reader-title"></h2><p id="reader-credit"></p></div>
-          <div class="reader-header-actions"><button class="reader-music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false" aria-label="打开背景音乐">♪ 声景</button><button id="reader-close" type="button">关闭阅读 <span aria-hidden="true">×</span></button></div>
+          <div class="reader-header-actions">
+            <button id="reader-bookmark" type="button" aria-pressed="false" title="添加或移除当前页书签">☆ 书签</button>
+            <button id="reader-drawer-toggle" type="button" aria-controls="reader-drawer" aria-expanded="false" title="目录、书签与书内搜索">目录 · 搜索</button>
+            <button class="reader-music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false" aria-label="打开背景音乐">♪ 声景</button>
+            <button id="reader-close" type="button">关闭阅读 <span aria-hidden="true">×</span></button>
+          </div>
         </header>
+        <aside id="reader-drawer" class="reader-drawer" aria-label="目录、书签与搜索" hidden>
+          <header class="reader-drawer-head">
+            <div class="reader-tabs" role="tablist">
+              <button type="button" role="tab" data-reader-tab="outline" aria-selected="true">目录</button>
+              <button type="button" role="tab" data-reader-tab="bookmarks" aria-selected="false">书签</button>
+              <button type="button" role="tab" data-reader-tab="search" aria-selected="false">书内搜索</button>
+            </div>
+            <button id="reader-drawer-close" type="button" aria-label="关闭阅读侧栏">×</button>
+          </header>
+          <div id="reader-tab-outline" class="reader-drawer-body" role="tabpanel"></div>
+          <div id="reader-tab-bookmarks" class="reader-drawer-body" role="tabpanel" hidden></div>
+          <div id="reader-tab-search" class="reader-drawer-body" role="tabpanel" hidden>
+            <form id="reader-search-form" class="reader-search-form">
+              <input id="reader-search-input" type="search" placeholder="在当前书中搜索关键词" maxlength="200" />
+              <button type="submit">搜索</button>
+            </form>
+            <p id="reader-search-status" class="reader-drawer-hint" role="status" aria-live="polite"></p>
+            <div id="reader-search-results" class="reader-search-results"></div>
+          </div>
+        </aside>
         <footer class="reader-footer">
           <div class="reader-controls">
             <div class="reader-pager"><button id="reader-prev" type="button" aria-label="上一页">←</button><span id="reader-page"></span><button id="reader-next" type="button" aria-label="下一页">→</button><select id="reader-layout" aria-label="阅读版面"><option value="auto">自动</option><option value="single">单页</option><option value="spread">双页</option></select></div>
@@ -132,7 +157,7 @@
           </div>
           <div id="reader-pan" hidden><label>水平位置 <input id="reader-pan-x" type="range" min="-100" max="100" value="0" /></label><label>垂直位置 <input id="reader-pan-y" type="range" min="-100" max="100" value="100" /></label></div>
           <p id="reader-status" role="status" aria-live="polite"></p>
-          <div class="reader-links"><a id="reader-original" target="_blank" rel="noopener" aria-label="打开原始 PDF（新标签页）">原始 PDF ↗</a><a id="reader-source" target="_blank" rel="noopener">来源 ↗</a><a id="reader-rights" target="_blank" rel="noopener">许可/署名 ↗</a><small id="reader-resource"></small></div>
+          <div class="reader-links"><a id="reader-original" target="_blank" rel="noopener" aria-label="打开原始 PDF（新标签页）">原始 PDF ↗</a><a id="reader-source" target="_blank" rel="noopener">来源 ↗</a><a id="reader-rights" target="_blank" rel="noopener">许可/署名 ↗</a><small id="reader-resource" class="sr-only"></small></div>
         </footer>
       </section>
       <div id="loading" role="status"><span class="loading-orbit"></span><strong>正在唤醒档案馆</strong><small>ASSEMBLING A UNIVERSE OF STORIES</small></div>

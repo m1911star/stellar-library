@@ -1,4 +1,4 @@
-import type { BookPage, BookQuery, BookUpdate, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo } from './library-contract';
+import type { Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
 
 const SERVICE_HINT = '本地书库服务未连接。请运行 npm run dev，或 npm run build 后运行 npm start。';
 
@@ -49,6 +49,23 @@ export class LibraryClient {
 
   book(id: string) { return this.request<LibraryBook>(`books/${encodeURIComponent(id)}`); }
   updateBook(id: string, patch: BookUpdate) { return this.request<LibraryBook>(`books/${encodeURIComponent(id)}`, 'PATCH', patch); }
+  readingState(id: string) { return this.request<ReadingState>(`books/${encodeURIComponent(id)}/reading`); }
+  saveReadingState(id: string, state: ReadingStateUpdate) { return this.request<ReadingState>(`books/${encodeURIComponent(id)}/reading`, 'PUT', state); }
+  bookmarks(id: string) { return this.request<Bookmark[]>(`books/${encodeURIComponent(id)}/bookmarks`); }
+  addBookmark(id: string, page: number, label?: string) { return this.request<Bookmark>(`books/${encodeURIComponent(id)}/bookmarks`, 'POST', { page, label }); }
+  async deleteBookmark(id: string, bookmarkId: string): Promise<void> {
+    this.session ??= await this.info();
+    const response = await fetch(`/api/books/${encodeURIComponent(id)}/bookmarks/${encodeURIComponent(bookmarkId)}`, {
+      method: 'DELETE',
+      headers: { 'X-Library-Token': this.session.token },
+      cache: 'no-store',
+    });
+    if (!response.ok) throw new Error(`删除书签失败（${response.status}）。`);
+  }
+  searchBook(id: string, q: string) {
+    const search = new URLSearchParams({ q });
+    return this.request<BookSearchResult>(`books/${encodeURIComponent(id)}/search?${search}`);
+  }
   imports(page = 1, pageSize = 50) { return this.request<ImportPage>(`imports?page=${page}&pageSize=${pageSize}`); }
   importJob(id: string) { return this.request<ImportJob>(`imports/${encodeURIComponent(id)}`); }
   createImport(request: ImportRequest) { return this.request<ImportJob>('imports', 'POST', request); }

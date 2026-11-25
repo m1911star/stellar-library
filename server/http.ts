@@ -363,6 +363,36 @@ export async function createLibraryServer(options: {
       response.end(body);
       return;
     }
+    const readingMatch = /^\/api\/books\/([^/]+)\/reading$/u.exec(url.pathname);
+    if (readingMatch !== null) {
+      if (method === 'GET') sendJson(response, 200, library.getReadingState(readingMatch[1]));
+      else if (method === 'PUT') sendJson(response, 200, library.saveReadingState(readingMatch[1], await readJson(request)));
+      else sendMethodNotAllowed(response, ['GET', 'PUT']);
+      return;
+    }
+    const bookmarksMatch = /^\/api\/books\/([^/]+)\/bookmarks$/u.exec(url.pathname);
+    if (bookmarksMatch !== null) {
+      if (method === 'GET') sendJson(response, 200, library.listBookmarks(bookmarksMatch[1]));
+      else if (method === 'POST') sendJson(response, 201, library.createBookmark(bookmarksMatch[1], await readJson(request)));
+      else sendMethodNotAllowed(response, ['GET', 'POST']);
+      return;
+    }
+    const bookmarkItemMatch = /^\/api\/books\/([^/]+)\/bookmarks\/([^/]+)$/u.exec(url.pathname);
+    if (bookmarkItemMatch !== null) {
+      if (method === 'DELETE') {
+        library.deleteBookmark(bookmarkItemMatch[1], bookmarkItemMatch[2]);
+        response.writeHead(204, { 'Cache-Control': 'no-store' });
+        response.end();
+      } else sendMethodNotAllowed(response, ['DELETE']);
+      return;
+    }
+    const searchMatch = /^\/api\/books\/([^/]+)\/search$/u.exec(url.pathname);
+    if (searchMatch !== null) {
+      if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);
+      const q = url.searchParams.get('q') ?? '';
+      sendJson(response, 200, await library.searchBookText(searchMatch[1], q));
+      return;
+    }
 
     const importMatch = /^\/api\/imports\/([^/]+)$/u.exec(url.pathname);
     if (importMatch !== null) {

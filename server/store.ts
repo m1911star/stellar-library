@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import type {
+  Bookmark,
   BookPage,
   BookQuery,
   ImportJob,
   ImportPage,
   LibraryBook,
   LibraryMetadata,
+  ReadingLayout,
+  ReadingState,
+  ReadingStateUpdate,
 } from '../library-contract.ts';
 
 type SqlRow = Record<string, string | number | bigint | null | Uint8Array>;
@@ -168,6 +172,21 @@ export class LibraryStore {
         updated_at TEXT NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS imports_created_at ON imports(created_at DESC, id);
+      CREATE TABLE IF NOT EXISTS reading_state (
+        book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+        page INTEGER NOT NULL CHECK (page >= 1),
+        layout TEXT NOT NULL CHECK (layout IN ('auto', 'single', 'spread')),
+        zoom REAL NOT NULL CHECK (zoom >= 0.5 AND zoom <= 4),
+        updated_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS bookmarks (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        page INTEGER NOT NULL CHECK (page >= 1),
+        label TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS bookmarks_book_page ON bookmarks(book_id, page ASC, created_at ASC);
     `);
   }
 
@@ -460,6 +479,61 @@ export class LibraryStore {
       UPDATE imports SET status = 'failed', error = ?, incoming_complete = ?, updated_at = ?
       WHERE id = ? AND status IN ('uploading', 'queued', 'processing', 'failed')`)
       .run(message, retainIncoming ? 1 : 0, new Date().toISOString(), id);
+  }
+
+  getReadingState(bookId: string): ReadingState | undefined {
+    const row = this.#prepare(`
+      SELECT book_id, page, layout, zoom, updated_at FROM reading_state WHERE book_id = ?`)
+      .get(bookId) as SqlRow | undefined;
+    if (row === undefined) return undefined;
+    return {
+      bookId: text(row, 'book_id'),
+      page: number(row, 'page'),
+      layout: text(row, 'layout') as ReadingLayout,
+      zoom: number(row, 'zoom'),
+      updatedAt: text(row, 'updated_at'),
+    };
+  }
+
+  saveReadingState(bookId: string, update: ReadingStateUpdate): ReadingState {
+    const now = new Date().toISOString();
+    this.#prepare(`
+      INSERT INTO reading_state (book_id, page, layout, zoom, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(book_id) DO UPDATE SET
+        page = excluded.page,
+        layout = excluded.layout,
+        zoom = excluded.zoom,
+        updated_at = excluded.updated_at`)
+      .run(bookId, update.page, update.layout, update.zoom, now);
+    return this.getReadingState(bookId)!;
+  }
+
+  listBookmarks(bookId: string): Bookmark[] {
+    return (this.#prepare(`
+      SELECT id, book_id, page, label, created_at FROM bookmarks
+      WHERE book_id = ? ORDER BY page ASC, created_at ASC`).all(bookId) as SqlRow[])
+      .map(row => ({
+        id: text(row, 'id'),
+        bookId: text(row, 'book_id'),
+        page: number(row, 'page'),
+        label: text(row, 'label'),
+        createdAt: text(row, 'created_at'),
+      }));
+  }
+
+  createBookmark(bookId: string, page: number, label: string): Bookmark {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.#prepare(`
+      INSERT INTO bookmarks (id, book_id, page, label, created_at)
+      VALUES (?, ?, ?, ?, ?)`).run(id, bookId, page, label, now);
+    return { id, bookId, page, label, createdAt: now };
+  }
+
+  deleteBookmark(bookId: string, bookmarkId: string): boolean {
+    const result = this.#prepare('DELETE FROM bookmarks WHERE id = ? AND book_id = ?').run(bookmarkId, bookId);
+    return Number(result.changes) > 0;
   }
 
   close(): void {

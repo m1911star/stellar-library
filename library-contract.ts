@@ -71,3 +71,34 @@ export type BookQuery = {
 
 export type ImportRequest = { filename: string; bytes: number; bookId?: string };
 export type BookUpdate = Partial<LibraryMetadata> & { published?: boolean };
+
+export type ReadingLayout = 'auto' | 'single' | 'spread';
+export type ReadingState = {
+  bookId: string;
+  page: number;
+  layout: ReadingLayout;
+  zoom: number;
+  updatedAt: string;
+};
+export type ReadingStateUpdate = {
+  page: number;
+  layout: ReadingLayout;
+  zoom: number;
+};
+export type Bookmark = {
+  id: string;
+  bookId: string;
+  page: number;
+  label: string;
+  createdAt: string;
+};
+export type BookSearchMatch = {
+  page: number;
+  snippet: string;
+};
+export type BookSearchResult = {
+  bookId: string;
+  query: string;
+  matches: BookSearchMatch[];
+  textAvailable: boolean;
+};

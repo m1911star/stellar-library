@@ -301,3 +301,54 @@ test('documents outside 3D reader dimensional bounds are not marked ready by ing
     assert.equal((await json<BookPage>(app, '/api/books?published=all')).total, 0);
   });
 });
+
+test('reading progress, bookmarks, and in-book text search persist across requests', async () => {
+  await isolated(async app => {
+    const job = await upload(app, 'zh-0087_read.pdf', sample);
+    assert.equal(job.status, 'ready', job.error ?? '');
+    const bookId = job.bookId!;
+
+    const initial = await json<{ bookId: string; page: number; layout: string; zoom: number }>(app, `/api/books/${bookId}/reading`);
+    assert.equal(initial.page, 1);
+    assert.equal(initial.layout, 'auto');
+
+    const saved = await json<{ bookId: string; page: number; layout: string; zoom: number }>(
+      app, `/api/books/${bookId}/reading`, 'PUT', { page: 6, layout: 'single', zoom: 1.5 },
+    );
+    assert.equal(saved.page, 6);
+    assert.equal(saved.layout, 'single');
+    assert.equal(saved.zoom, 1.5);
+
+    const outOfRange = await fetch(`${app.base}/api/books/${bookId}/reading`, {
+      method: 'PUT',
+      headers: { 'X-Library-Token': app.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page: 999, layout: 'single', zoom: 1 }),
+    });
+    assert.equal(outOfRange.status, 400);
+
+    const mark = await json<{ id: string; page: number; label: string }>(
+      app, `/api/books/${bookId}/bookmarks`, 'POST', { page: 4, label: '重点段落' },
+    );
+    assert.equal(mark.page, 4);
+    assert.equal(mark.label, '重点段落');
+
+    const marks = await json<Array<{ id: string; page: number }>>(app, `/api/books/${bookId}/bookmarks`);
+    assert.equal(marks.length, 1);
+    assert.equal(marks[0].id, mark.id);
+
+    const removed = await fetch(`${app.base}/api/books/${bookId}/bookmarks/${mark.id}`, {
+      method: 'DELETE',
+      headers: { 'X-Library-Token': app.token },
+    });
+    assert.equal(removed.status, 204);
+    assert.equal((await json<Array<unknown>>(app, `/api/books/${bookId}/bookmarks`)).length, 0);
+
+    const search = await json<{ textAvailable: boolean; matches: Array<{ page: number; snippet: string }> }>(
+      app,
+      `/api/books/${bookId}/search?q=${encodeURIComponent('看书')}`,
+    );
+    assert.equal(search.textAvailable, true);
+    assert.ok(search.matches.length >= 1);
+    assert.ok(search.matches.some(match => match.snippet.includes('看书')));
+  });
+});

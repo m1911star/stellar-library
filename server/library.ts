@@ -7,6 +7,7 @@ import {
   mkdir,
   open,
   readdir,
+  readFile,
   rename,
   stat,
   unlink,
@@ -15,14 +16,20 @@ import {
 import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
+  Bookmark,
   BookPage,
   BookQuery,
+  BookSearchMatch,
+  BookSearchResult,
   BookUpdate,
   ImportJob,
   ImportPage,
   ImportRequest,
   LibraryBook,
   LibraryMetadata,
+  ReadingLayout,
+  ReadingState,
+  ReadingStateUpdate,
 } from '../library-contract.ts';
 import { startPdfWorker, type PdfWorkerHandle } from './pdf-worker.ts';
 import { LibraryStore, type ProcessedDocument, type StoredVersion } from './store.ts';
@@ -294,6 +301,99 @@ export class LocalLibrary {
     const updated = this.#store.updateBook(id, metadata, published);
     if (updated === undefined) throw new LibraryError(404, 'Book not found');
     return updated;
+  }
+
+  getReadingState(bookId: string): ReadingState {
+    const book = this.getBook(bookId);
+    return this.#store.getReadingState(book.id) ?? {
+      bookId: book.id,
+      page: 1,
+      layout: 'auto',
+      zoom: 1,
+      updatedAt: book.updatedAt,
+    };
+  }
+
+  saveReadingState(bookId: string, body: unknown): ReadingState {
+    const book = this.getBook(bookId);
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      throw new LibraryError(400, 'Reading state must be a JSON object');
+    }
+    const candidate = body as Record<string, unknown>;
+    const rawPage = candidate.page;
+    if (typeof rawPage !== 'number' || !Number.isSafeInteger(rawPage) || rawPage < 1 || rawPage > book.pageCount) {
+      throw new LibraryError(400, `Page must be an integer between 1 and ${book.pageCount}`);
+    }
+    const rawLayout = candidate.layout;
+    if (rawLayout !== 'auto' && rawLayout !== 'single' && rawLayout !== 'spread') {
+      throw new LibraryError(400, 'Layout must be auto, single, or spread');
+    }
+    const rawZoom = candidate.zoom;
+    if (typeof rawZoom !== 'number' || !Number.isFinite(rawZoom) || rawZoom < 0.5 || rawZoom > 4) {
+      throw new LibraryError(400, 'Zoom must be a number between 0.5 and 4');
+    }
+    const update: ReadingStateUpdate = { page: rawPage, layout: rawLayout as ReadingLayout, zoom: rawZoom };
+    return this.#store.saveReadingState(book.id, update);
+  }
+
+  listBookmarks(bookId: string): Bookmark[] {
+    this.getBook(bookId);
+    return this.#store.listBookmarks(bookId);
+  }
+
+  createBookmark(bookId: string, body: unknown): Bookmark {
+    const book = this.getBook(bookId);
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      throw new LibraryError(400, 'Bookmark request must be a JSON object');
+    }
+    const candidate = body as Record<string, unknown>;
+    const rawPage = candidate.page;
+    if (typeof rawPage !== 'number' || !Number.isSafeInteger(rawPage) || rawPage < 1 || rawPage > book.pageCount) {
+      throw new LibraryError(400, `Bookmark page must be an integer between 1 and ${book.pageCount}`);
+    }
+    const rawLabel = candidate.label === undefined ? `第 ${rawPage} 页` : candidate.label;
+    if (typeof rawLabel !== 'string') throw new LibraryError(400, 'Bookmark label must be a string');
+    const label = rawLabel.replaceAll('\0', '').trim().slice(0, 200) || `第 ${rawPage} 页`;
+    return this.#store.createBookmark(book.id, rawPage, label);
+  }
+
+  deleteBookmark(bookId: string, bookmarkId: string): void {
+    this.getBook(bookId);
+    if (!this.#store.deleteBookmark(bookId, bookmarkId)) {
+      throw new LibraryError(404, 'Bookmark not found');
+    }
+  }
+
+  async searchBookText(bookId: string, query: string): Promise<BookSearchResult> {
+    const book = this.getBook(bookId);
+    const trimmed = query.trim().slice(0, 200);
+    if (!book.textAvailable || trimmed === '') {
+      return { bookId: book.id, query: trimmed, matches: [], textAvailable: book.textAvailable };
+    }
+    const version = this.#store.getVersion(book.id, book.versionId);
+    if (version === undefined) throw new LibraryError(404, 'Book version not found');
+    const textPath = join(this.#derivedDirectory, version.sha256, 'text.json');
+    let parsed: { pages?: Array<{ page?: unknown; text?: unknown }> };
+    try {
+      parsed = JSON.parse(await readFile(textPath, 'utf8')) as { pages?: Array<{ page?: unknown; text?: unknown }> };
+    } catch (error) {
+      if (isMissing(error)) return { bookId: book.id, query: trimmed, matches: [], textAvailable: false };
+      throw error;
+    }
+    const needle = trimmed.toLocaleLowerCase();
+    const matches: BookSearchMatch[] = [];
+    for (const entry of parsed.pages ?? []) {
+      if (typeof entry.page !== 'number' || typeof entry.text !== 'string') continue;
+      const collapsed = entry.text.replace(/\s+/gu, ' ').trim();
+      const index = collapsed.toLocaleLowerCase().indexOf(needle);
+      if (index === -1) continue;
+      const start = Math.max(0, index - 24);
+      const end = Math.min(collapsed.length, index + trimmed.length + 44);
+      const snippet = `${start > 0 ? '…' : ''}${collapsed.slice(start, end)}${end < collapsed.length ? '…' : ''}`;
+      matches.push({ page: entry.page, snippet });
+      if (matches.length >= 60) break;
+    }
+    return { bookId: book.id, query: trimmed, matches, textAvailable: true };
   }
 
   listImports(page: number, pageSize: number): ImportPage {

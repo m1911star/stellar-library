@@ -7,6 +7,7 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 const assets = `${import.meta.env.BASE_URL}pdfjs/`;
 export const PDF_BUDGET = { pages: 6, bytes: 48 * 1024 * 1024, pagePixels: 2 * 1024 * 1024 };
 export type Layout = 'single' | 'spread';
+export type OutlineEntry = { title: string; page: number; level: number };
 export type PageTexture = {
   key: string; number: number; texture: THREE.CanvasTexture; canvas: HTMLCanvasElement;
   width: number; height: number; bytes: number; aspect: number; quality: number;
@@ -97,6 +98,61 @@ export class PdfPages {
       const view = this.dimensions(page);
       return view.width / view.height;
     } finally { page.cleanup(); }
+  }
+
+  async outline(): Promise<OutlineEntry[]> {
+    const epoch = this.epoch;
+    const pdf = await this.ready; this.guard(epoch);
+    const items = await pdf.getOutline();
+    if (!items || !items.length) return [];
+    const results: OutlineEntry[] = [];
+    const visit = async (nodes: typeof items, level: number) => {
+      for (const node of nodes) {
+        this.guard(epoch);
+        let dest: unknown = node.dest;
+        if (typeof dest === 'string') dest = await pdf.getDestination(dest);
+        if (Array.isArray(dest) && dest[0]) {
+          try {
+            const pageIndex = typeof dest[0] === 'number' ? dest[0] : await pdf.getPageIndex(dest[0] as never);
+            if (Number.isInteger(pageIndex) && pageIndex >= 0) {
+              results.push({ title: node.title.trim() || `第 ${pageIndex + 1} 页`, page: pageIndex + 1, level });
+            }
+          } catch {
+            // Skip unresolved outline targets instead of failing the reader.
+          }
+        }
+        if (node.items?.length) await visit(node.items, level + 1);
+      }
+    };
+    await visit(items, 0);
+    return results;
+  }
+
+  async searchPages(query: string): Promise<Array<{ page: number; snippet: string }>> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const epoch = this.epoch;
+    const pdf = await this.ready; this.guard(epoch);
+    const needle = trimmed.toLocaleLowerCase();
+    const matches: Array<{ page: number; snippet: string }> = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      this.guard(epoch);
+      const page = await pdf.getPage(pageNumber);
+      try {
+        const content = await page.getTextContent();
+        const text = content.items.map(item => ('str' in item && typeof item.str === 'string' ? item.str : '')).join(' ').replace(/\s+/gu, ' ').trim();
+        const index = text.toLocaleLowerCase().indexOf(needle);
+        if (index !== -1) {
+          const start = Math.max(0, index - 24);
+          const end = Math.min(text.length, index + trimmed.length + 44);
+          matches.push({ page: pageNumber, snippet: `${start > 0 ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}` });
+          if (matches.length >= 60) break;
+        }
+      } finally {
+        page.cleanup();
+      }
+    }
+    return matches;
   }
 
   pin(pages: PageTexture[]) {
