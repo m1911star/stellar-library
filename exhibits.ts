@@ -1,4 +1,5 @@
 import type { ReadingDocument } from './reader';
+import type { LibraryBook } from './library-contract';
 
 // Shared world coordinates keep exhibit decks, navigation and character support in agreement.
 export const OBSERVATION_RING = { floor: 6.8 * 3 + 0.57, inner: 11.8, outer: 20.2 };
@@ -13,6 +14,47 @@ export type ExhibitRecord = {
   id: string; sector: SectorId; title: string; english: string; category: string; year: string; color: string; description: string;
   document?: ReadingDocument;
 };
+export type SceneDisplaySlot = ExhibitRecord & {
+  source: 'curated' | 'library';
+  libraryBookId?: string;
+  coverUrl?: string;
+  pageCount?: number;
+};
+
+export function libraryBookToSlot(book: LibraryBook, fallback: ExhibitRecord): SceneDisplaySlot {
+  const year = book.addedAt ? new Date(book.addedAt).getFullYear() : NaN;
+  return {
+    id: fallback.id,
+    sector: fallback.sector,
+    color: fallback.color,
+    source: 'library',
+    libraryBookId: book.id,
+    coverUrl: book.coverUrl,
+    pageCount: book.pageCount,
+    title: book.title,
+    english: (book.author || book.collection || 'PERSONAL ARCHIVE').toUpperCase(),
+    category: [book.collection, book.category].filter(Boolean).join(' · ') || '个人藏书 · PDF',
+    year: Number.isFinite(year) ? `${year} 入库 · ${book.pageCount} 页` : `${book.pageCount} 页`,
+    description: book.description || `来自本机个人书库的真实藏书《${book.title}》，可直接在此翻阅。`,
+    document: {
+      bookId: book.id,
+      title: book.title,
+      author: book.author,
+      file: book.fileUrl,
+      sourceUrl: book.sourceUrl,
+      license: book.license,
+      licenseEvidence: book.rightsUrl,
+      attribution: [book.author || '作者未填写', book.license || '个人使用 · 未审核分发许可', `文档版本 ${book.versionId.slice(0, 8)}`].join(' · '),
+    },
+  };
+}
+
+export function buildDisplaySlots(libraryBooks: LibraryBook[]): SceneDisplaySlot[] {
+  return EXHIBITS.map((record, index) => {
+    const book = libraryBooks[index];
+    return book ? libraryBookToSlot(book, record) : { ...record, source: 'curated' };
+  });
+}
 export const EXHIBITS: ExhibitRecord[] = [
   { id: 'A-001', sector: 'NAV-A', title: '群星航路图谱', english: 'ATLAS OF LOST STARS', category: '星图学 · 探索档案', year: '星历 2186', color: '#8be9df', description: '第一代远航者将陌生的星空逐一命名。那些早已熄灭的星辰，仍在这本图谱中保留着抵达它们的航线。翻开它，就像重新踏上一次没有归期的旅程。' },
   { id: 'A-002', sector: 'HUM-B', title: '来自地球的信', english: 'LETTERS FROM EARTH', category: '人类记忆 · 文学典藏', year: '星历 2209', color: '#e8be7d', description: '雨落在屋檐上的声音，厨房里尚未冷却的茶，和一句来不及说完的再见。这些平凡的片段，被离开故乡的人们封存在同一册书里。',

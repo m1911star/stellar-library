@@ -6,7 +6,8 @@ import { EXHIBITS, SECTORS, OBSERVATION_RING, exhibitPosition, type SectorId } f
 
 type Artifact = {
   root: THREE.Group; halo: THREE.Mesh; trimMaterial: THREE.MeshStandardMaterial;
-  coverTexture: THREE.CanvasTexture; phase: number; baseRotation: number; baseY: number; floorY: number;
+  coverTexture: THREE.CanvasTexture; defaultCoverCanvas: HTMLCanvasElement;
+  phase: number; baseRotation: number; baseY: number; floorY: number;
 };
 /** An instanced box: position, scale, optional yaw and instance colour. */
 type Row = [x: number, y: number, z: number, w: number, h: number, d: number, angle?: number, color?: string];
@@ -363,6 +364,9 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
     ctx.font = '42px Georgia'; ctx.fillText(String(i + 1).padStart(2, '0'), 192, 242);
     ctx.font = '15px monospace'; ctx.fillText(record.id + '  /  ARCHIVE', 192, 405);
     ctx.font = '12px monospace'; ctx.fillText('CIVILIZATION REMEMBERS', 192, 440);
+    const defaultCoverCanvas = document.createElement('canvas'); defaultCoverCanvas.width = 384; defaultCoverCanvas.height = 512;
+    const defaultCtx = defaultCoverCanvas.getContext('2d')!;
+    defaultCtx.drawImage(canvas, 0, 0);
     const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; resources.add(texture);
     mesh(new THREE.PlaneGeometry(1.73, 2.51), new THREE.MeshStandardMaterial({ map: texture, roughness: 0.5, metalness: 0.12, emissive: record.color, emissiveIntensity: 0.08 }), root, 0, 0, 0.302);
     const halo = mesh(new THREE.TorusGeometry(1.8, 0.02, 6, 64), trimMaterial, pedestal, 0, 2.22, 0); halo.rotation.x = Math.PI / 2; halo.visible = false;
@@ -370,7 +374,7 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
     const proxy = mesh(new THREE.BoxGeometry(2.22, 3.08, 0.73), new THREE.MeshBasicMaterial({ visible: false }), root);
     proxy.userData.artifactIndex = i; pickables.push(proxy);
     mergeStatic(root, { keep: new Set([proxy]) });
-    artifacts.push({ root, halo, trimMaterial, coverTexture: texture, phase: i * 1.2, baseRotation: root.rotation.y, baseY: root.position.y, floorY: y });
+    artifacts.push({ root, halo, trimMaterial, coverTexture: texture, defaultCoverCanvas, phase: i * 1.2, baseRotation: root.rotation.y, baseY: root.position.y, floorY: y });
   });
 
   // Far field: faint stars and a single crescent world, with no remote textures.
@@ -415,6 +419,53 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
       artifact.halo.visible = lit; artifact.trimMaterial.emissiveIntensity = lit ? 3.5 : 2.0;
     });
   }
+  function setArtifactCover(index: number, cover: { image?: HTMLImageElement | null; title?: string; author?: string; accent?: string } | null) {
+    const artifact = artifacts[index];
+    if (!artifact) return;
+    const canvas = artifact.coverTexture.image as HTMLCanvasElement;
+    const ctx = canvas.getContext('2d')!;
+    if (!cover) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(artifact.defaultCoverCanvas, 0, 0);
+      artifact.coverTexture.needsUpdate = true;
+      return;
+    }
+    const accent = cover.accent || EXHIBITS[index].color;
+    ctx.fillStyle = '#0e222c';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (cover.image && cover.image.naturalWidth > 0 && cover.image.naturalHeight > 0) {
+      const pad = 16, innerW = canvas.width - pad * 2, innerH = canvas.height - pad * 2;
+      const scale = Math.max(innerW / cover.image.naturalWidth, innerH / cover.image.naturalHeight);
+      const drawW = cover.image.naturalWidth * scale, drawH = cover.image.naturalHeight * scale;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(pad, pad, innerW, innerH); ctx.clip();
+      ctx.drawImage(cover.image, pad + (innerW - drawW) / 2, pad + (innerH - drawH) / 2, drawW, drawH);
+      ctx.restore();
+      const grad = ctx.createLinearGradient(0, canvas.height - 132, 0, canvas.height - pad);
+      grad.addColorStop(0, 'rgba(7, 19, 27, 0)');
+      grad.addColorStop(0.55, 'rgba(7, 19, 27, 0.82)');
+      grad.addColorStop(1, 'rgba(7, 19, 27, 0.94)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(pad, canvas.height - 132, innerW, 132 - pad);
+    }
+    ctx.strokeStyle = accent; ctx.lineWidth = 2;
+    ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
+    if (cover.title) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#eef6f4';
+      ctx.font = '600 22px "PingFang SC", "Microsoft YaHei", sans-serif';
+      const title = cover.title.length > 14 ? `${cover.title.slice(0, 13)}…` : cover.title;
+      ctx.fillText(title, canvas.width / 2, canvas.height - 56);
+    }
+    if (cover.author) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = accent;
+      ctx.font = '13px "PingFang SC", "Microsoft YaHei", sans-serif';
+      const author = cover.author.length > 22 ? `${cover.author.slice(0, 21)}…` : cover.author;
+      ctx.fillText(author, canvas.width / 2, canvas.height - 30);
+    }
+    artifact.coverTexture.needsUpdate = true;
+  }
   function select(index: number) { selected = index; highlight(); }
   function selectSector(id: SectorId | null) {
     if (activeSector === id) return;
@@ -443,5 +494,5 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
     });
     for (const resource of resources) resource.dispose();
   }
-  return { scene, update, dispose, setWarm, select, selectSector, artifacts, pickables, occluders, stats: { books: bookCount, levels: LEVELS, artifacts: EXHIBITS.length } };
+  return { scene, update, dispose, setWarm, select, selectSector, setArtifactCover, artifacts, pickables, occluders, stats: { books: bookCount, levels: LEVELS, artifacts: EXHIBITS.length } };
 }

@@ -12,11 +12,12 @@ const WALK_LABEL = '第三人称角色漫游。WASD 或方向键移动，PageUp 
  * Third-person roaming: owns the player's input, HUD and camera follow while active.
  * Detail and reading keep priority; they suspend movement and hand the camera back on close.
  */
-export function createWalkMode({ camera, canvas, rig, characters, detail, views, reading, invalidate, clearPointer, restoreView, openArtifact, onSectorChange }: {
+export function createWalkMode({ camera, canvas, rig, characters, detail, views, reading, invalidate, clearPointer, restoreView, openArtifact, getTitle, onSectorChange }: {
   camera: THREE.PerspectiveCamera; canvas: HTMLCanvasElement;
   rig: ReturnType<typeof createCameraRig>; characters: ReturnType<typeof createCharacters>;
   detail: HTMLDialogElement; views: Record<string, unknown>; reading: () => boolean; invalidate: () => void;
   clearPointer: () => void; restoreView: (name: string) => void; openArtifact: (index: number) => void;
+  getTitle?: (index: number) => string;
   onSectorChange?: (sector: SectorId | null) => void;
 }) {
   const controls = $('#walk-controls'), button = $<HTMLButtonElement>('#walk'), interact = $<HTMLButtonElement>('#walk-interact'), zoneSelect = $<HTMLSelectElement>('#walk-zone');
@@ -43,7 +44,7 @@ export function createWalkMode({ camera, canvas, rig, characters, detail, views,
     const next = active && !blocked() ? state.nearestArtifact : -1;
     if (next === nearbyArtifact) return;
     nearbyArtifact = next; interact.hidden = next < 0;
-    $('#walk-status').textContent = next < 0 ? `${state.zone.label} · 移动并用光梯切换区域。` : `已接近《${EXHIBITS[next].title}》，按 E 或点按查看。`;
+    $('#walk-status').textContent = next < 0 ? `${state.zone.label} · 移动并用光梯切换区域。` : `已接近《${getTitle ? getTitle(next) : EXHIBITS[next].title}》，按 E 或点按查看。`;
   }
   /** Force the next refreshNearby() to rewrite the HUD even when the nearest artifact is unchanged. */
   function staleNearby() { nearbyArtifact = -2; }

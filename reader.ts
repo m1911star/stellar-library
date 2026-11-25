@@ -3,6 +3,7 @@ import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PdfPages, spreadPages, adjacentPage, pdfErrorMessage, type Layout, type PageTexture } from './pdf-pages';
 
 export type ReadingDocument = {
+  bookId?: string;
   title: string; author: string; file: string; sourceUrl: string;
   license: string; licenseEvidence: string; attribution: string;
 };

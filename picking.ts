@@ -3,10 +3,10 @@ import { $ } from './dom';
 import { EXHIBITS } from './exhibits';
 
 /** Click-to-open and hover hints for the six artifacts, ignoring books hidden behind an opaque deck or shelf backing. */
-export function createPicking({ canvas, camera, world, blocked, onPick }: {
+export function createPicking({ canvas, camera, world, blocked, getTitle, onPick }: {
   canvas: HTMLCanvasElement; camera: THREE.Camera;
   world: { scene: THREE.Scene; pickables: THREE.Object3D[]; occluders: THREE.Object3D[] };
-  blocked: () => boolean; onPick: (index: number) => void;
+  blocked: () => boolean; getTitle?: (index: number) => string; onPick: (index: number) => void;
 }) {
   const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2(), hint = $('#hover-hint');
   let down: { id: number; x: number; y: number; button: number } | null = null, lastHover = 0, gesture = false;
@@ -47,7 +47,7 @@ export function createPicking({ canvas, camera, world, blocked, onPick }: {
     lastHover = performance.now(); const index = pick(event);
     canvas.style.cursor = index === null ? 'grab' : 'pointer'; hint.hidden = index === null;
     if (index !== null) {
-      const rect = canvas.getBoundingClientRect(); hint.textContent = `查看 · ${EXHIBITS[index].title}`;
+      const rect = canvas.getBoundingClientRect(); hint.textContent = `查看 · ${getTitle ? getTitle(index) : EXHIBITS[index].title}`;
       hint.style.left = `${Math.min(rect.width - 170, event.clientX - rect.left + 16)}px`;
       hint.style.top = `${Math.max(8, event.clientY - rect.top - 36)}px`;
     }
