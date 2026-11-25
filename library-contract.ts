@@ -136,3 +136,17 @@ export type AnnotationUpdate = {
   note?: string;
   color?: AnnotationColor;
 };
+
+export type FullTextHit = {
+  bookId: string;
+  title: string;
+  author: string;
+  collection: string;
+  coverUrl: string;
+  page: number;
+  snippet: string;
+};
+export type FullTextSearchResult = {
+  query: string;
+  hits: FullTextHit[];
+};

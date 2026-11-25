@@ -27,6 +27,7 @@ import type {
   BookSearchMatch,
   BookSearchResult,
   BookUpdate,
+  FullTextSearchResult,
   HighlightRect,
   ImportJob,
   ImportPage,
@@ -283,6 +284,7 @@ export class LocalLibrary {
       await chmod(databasePath, 0o600);
       library = new LocalLibrary(dataDirectory, store, instanceLock);
       await library.#recover();
+      await library.#backfillSearchIndex();
       return library;
     } catch (error) {
       if (library) await library.close();
@@ -508,6 +510,37 @@ export class LocalLibrary {
       if (matches.length >= 60) break;
     }
     return { bookId: book.id, query: trimmed, matches, textAvailable: true };
+  }
+
+  searchFullText(query: string, options?: { published?: 'true' | 'all'; collection?: string; limit?: number }): FullTextSearchResult {
+    const trimmed = query.trim().slice(0, 200);
+    if (!trimmed) return { query: '', hits: [] };
+    const hits = this.#store.searchLibraryFullText(trimmed, {
+      publishedOnly: (options?.published ?? 'true') !== 'all',
+      collection: (options?.collection ?? '').slice(0, 200),
+      limit: Math.min(80, Math.max(1, options?.limit ?? 40)),
+    });
+    return { query: trimmed, hits };
+  }
+
+  async #indexBookPages(bookId: string, sha256: string): Promise<void> {
+    const textPath = join(this.#derivedDirectory, sha256, 'text.json');
+    try {
+      const parsed = JSON.parse(await readFile(textPath, 'utf8')) as { pages?: Array<{ page?: unknown; text?: unknown }> };
+      const validPages = (parsed.pages ?? []).filter(
+        (entry): entry is { page: number; text: string } => typeof entry.page === 'number' && typeof entry.text === 'string',
+      );
+      this.#store.replaceBookSearchIndex(bookId, validPages);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+  }
+
+  async #backfillSearchIndex(): Promise<void> {
+    const missing = this.#store.listBooksMissingSearchIndex();
+    for (const entry of missing) {
+      await this.#indexBookPages(entry.id, entry.sha256).catch(() => undefined);
+    }
   }
 
   listImports(page: number, pageSize: number): ImportPage {
@@ -810,7 +843,10 @@ export class LocalLibrary {
         textAvailable: result.textAvailable,
         metadata,
       };
-      this.#store.finishProcessing(id, document);
+      const finishedJob = this.#store.finishProcessing(id, document);
+      if (finishedJob.bookId) {
+        await this.#indexBookPages(finishedJob.bookId, input.sha256).catch(() => undefined);
+      }
       await unlink(incomingPath).catch(() => undefined);
     } catch (error) {
       if (!this.#closed) this.#store.failProcessing(id, safeWorkerError(error));

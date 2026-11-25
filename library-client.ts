@@ -1,4 +1,4 @@
-import type { Annotation, AnnotationCreate, AnnotationUpdate, BatchBookResult, BatchBookUpdate, Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
+import type { Annotation, AnnotationCreate, AnnotationUpdate, BatchBookResult, BatchBookUpdate, Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, FullTextSearchResult, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
 
 const SERVICE_HINT = '本地书库服务未连接。请运行 npm run dev，或 npm run build 后运行 npm start。';
 
@@ -91,6 +91,11 @@ export class LibraryClient {
   searchBook(id: string, q: string) {
     const search = new URLSearchParams({ q });
     return this.request<BookSearchResult>(`books/${encodeURIComponent(id)}/search?${search}`);
+  }
+  searchFullText(q: string, collection = '') {
+    const search = new URLSearchParams({ q });
+    if (collection) search.set('collection', collection);
+    return this.request<FullTextSearchResult>(`search?${search}`);
   }
   imports(page = 1, pageSize = 50) { return this.request<ImportPage>(`imports?page=${page}&pageSize=${pageSize}`); }
   importJob(id: string) { return this.request<ImportJob>(`imports/${encodeURIComponent(id)}`); }

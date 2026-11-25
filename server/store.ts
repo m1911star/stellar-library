@@ -7,6 +7,7 @@ import type {
   Bookmark,
   BookPage,
   BookQuery,
+  FullTextHit,
   HighlightRect,
   ImportJob,
   ImportPage,
@@ -203,6 +204,12 @@ export class LibraryStore {
         updated_at TEXT NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS annotations_book_page ON annotations(book_id, page ASC, created_at ASC);
+      CREATE VIRTUAL TABLE IF NOT EXISTS book_pages_fts USING fts5(
+        book_id UNINDEXED,
+        page UNINDEXED,
+        content,
+        tokenize = 'trigram'
+      );
     `);
   }
 
@@ -617,6 +624,7 @@ export class LibraryStore {
         .map(row => text(row, 'sha256'));
       this.#prepare('UPDATE imports SET book_id = NULL WHERE book_id = ?').run(bookId);
       this.#prepare('UPDATE imports SET duplicate_book_id = NULL WHERE duplicate_book_id = ?').run(bookId);
+      this.#prepare('DELETE FROM book_pages_fts WHERE book_id = ?').run(bookId);
       this.#prepare('DELETE FROM books WHERE id = ?').run(bookId);
       const orphanSha256: string[] = [];
       for (const hash of hashes) {
@@ -647,6 +655,85 @@ export class LibraryStore {
         updated += Number(result.changes);
       }
       return updated;
+    });
+  }
+
+  replaceBookSearchIndex(bookId: string, pages: Array<{ page: number; text: string }>): void {
+    this.#transaction(() => {
+      this.#prepare('DELETE FROM book_pages_fts WHERE book_id = ?').run(bookId);
+      const insert = this.#prepare('INSERT INTO book_pages_fts (book_id, page, content) VALUES (?, ?, ?)');
+      for (const entry of pages) {
+        const cleaned = entry.text.replace(/\s+/gu, ' ').trim();
+        if (cleaned) insert.run(bookId, entry.page, cleaned);
+      }
+    });
+  }
+
+  listBooksMissingSearchIndex(): Array<{ id: string; sha256: string }> {
+    return (this.#prepare(`
+      SELECT b.id, v.sha256
+      FROM books b
+      JOIN versions v ON v.id = b.current_version_id
+      WHERE v.text_available = 1
+        AND NOT EXISTS (SELECT 1 FROM book_pages_fts f WHERE f.book_id = b.id)`).all() as SqlRow[])
+      .map(row => ({ id: text(row, 'id'), sha256: text(row, 'sha256') }));
+  }
+
+  searchLibraryFullText(query: string, options: { publishedOnly: boolean; collection: string; limit: number }): FullTextHit[] {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
+    // Use FTS5 trigram MATCH when the query has >= 3 code points, and fall back to escaped LIKE for 1-2 char CJK terms.
+    const useFtsMatch = [...trimmed].length >= 3;
+    if (useFtsMatch) {
+      const ftsPhrase = `"${trimmed.replaceAll('"', '""')}"`;
+      clauses.push('book_pages_fts MATCH ?');
+      params.push(ftsPhrase);
+    } else {
+      clauses.push("f.content LIKE ? ESCAPE '\\'");
+      params.push(`%${escapeLike(trimmed)}%`);
+    }
+    if (options.publishedOnly) clauses.push('b.published = 1');
+    if (options.collection !== '') {
+      clauses.push('b.collection = ?');
+      params.push(options.collection);
+    }
+
+    const sql = useFtsMatch
+      ? `SELECT f.book_id, f.page, f.content, b.title, b.author, b.collection, b.current_version_id
+         FROM book_pages_fts f
+         JOIN books b ON b.id = f.book_id
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY bm25(book_pages_fts), b.added_at DESC, f.page ASC
+         LIMIT ?`
+      : `SELECT f.book_id, f.page, f.content, b.title, b.author, b.collection, b.current_version_id
+         FROM book_pages_fts f
+         JOIN books b ON b.id = f.book_id
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY b.added_at DESC, f.page ASC
+         LIMIT ?`;
+
+    const rows = this.#prepare(sql).all(...params, options.limit) as SqlRow[];
+    const needle = trimmed.toLocaleLowerCase();
+    return rows.map(row => {
+      const bookId = text(row, 'book_id');
+      const versionId = text(row, 'current_version_id');
+      const content = text(row, 'content');
+      const idx = content.toLocaleLowerCase().indexOf(needle);
+      const start = idx >= 0 ? Math.max(0, idx - 24) : 0;
+      const end = idx >= 0 ? Math.min(content.length, idx + trimmed.length + 46) : Math.min(content.length, 80);
+      const snippet = `${start > 0 ? '…' : ''}${content.slice(start, end)}${end < content.length ? '…' : ''}`;
+      return {
+        bookId,
+        title: text(row, 'title'),
+        author: text(row, 'author'),
+        collection: text(row, 'collection'),
+        coverUrl: `/api/books/${bookId}/cover?version=${versionId}`,
+        page: number(row, 'page'),
+        snippet,
+      };
     });
   }
 

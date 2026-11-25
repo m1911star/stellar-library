@@ -316,6 +316,15 @@ export async function createLibraryServer(options: {
       sendJson(response, 200, library.batchUpdateBooks(await readJson(request)));
       return;
     }
+    if (url.pathname === '/api/search') {
+      if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);
+      const q = url.searchParams.get('q') ?? '';
+      const collection = url.searchParams.get('collection') ?? '';
+      const published = url.searchParams.get('published') === 'all' ? 'all' : 'true';
+      const limit = positiveInteger(url.searchParams.get('limit'), 40, 80);
+      sendJson(response, 200, library.searchFullText(q, { published, collection, limit }));
+      return;
+    }
     if (url.pathname === '/api/imports') {
       if (method === 'GET') {
         const page = positiveInteger(url.searchParams.get('page'), 1);

@@ -7,6 +7,7 @@ import { createCleanPdfView, type SelectionDraft } from './reader-text-layer';
 
 export type ReadingDocument = {
   bookId?: string;
+  initialPage?: number;
   title: string; author: string; file: string; sourceUrl: string;
   license: string; licenseEvidence: string; attribution: string;
 };
@@ -762,7 +763,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
         if (!active || request !== generation || pages !== owner) return;
         total = pdf.numPages; aspect = firstAspect;
         panel.dataset.total = String(total); element<HTMLInputElement>('reader-jump').max = String(total);
-        let initialPage = 1;
+        let initialPage = documentSource.initialPage ? THREE.MathUtils.clamp(documentSource.initialPage, 1, total) : 1;
         if (documentSource.bookId) {
           const [savedState, savedBookmarks, savedAnnotations] = await Promise.all([
             libraryClient.readingState(documentSource.bookId).catch(() => null),
@@ -773,7 +774,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
           bookmarks = savedBookmarks;
           annotations = savedAnnotations;
           if (savedState) {
-            initialPage = THREE.MathUtils.clamp(savedState.page, 1, total);
+            if (!documentSource.initialPage) initialPage = THREE.MathUtils.clamp(savedState.page, 1, total);
             element<HTMLSelectElement>('reader-layout').value = savedState.layout;
             const zoomSelect = element<HTMLSelectElement>('reader-zoom');
             if ([...zoomSelect.options].some(option => Number(option.value) === savedState.zoom)) {

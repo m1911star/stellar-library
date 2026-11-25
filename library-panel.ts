@@ -3,7 +3,7 @@ import type { LibraryBook } from './library-contract';
 import './library-panel.css';
 
 export function installLibraryPanel({ onRead, onOpen, onClose }: {
-  onRead: (book: LibraryBook, trigger: HTMLElement) => Promise<void>;
+  onRead: (book: LibraryBook, trigger: HTMLElement, initialPage?: number) => Promise<void>;
   onOpen: () => void;
   onClose: () => void;
 }) {
@@ -13,13 +13,14 @@ export function installLibraryPanel({ onRead, onOpen, onClose }: {
   panel.id = 'library-panel';
   panel.setAttribute('aria-labelledby', 'library-title');
   panel.innerHTML = `
-    <header class="library-heading"><div><p>PERSONAL ARCHIVE / LOCAL ONLY</p><h2 id="library-title">我的书库</h2><small>真实藏书独立于六件虚构展品。这里只显示已上架的书。</small></div><button id="library-close" type="button" aria-label="关闭我的书库">×</button></header>
-    <form id="library-search-form" class="library-filters"><label>检索<input id="library-query" type="search" placeholder="标题、作者、分类" maxlength="300" /></label><label>集合<select id="library-collection"><option value="">全部集合</option></select></label><button type="submit">搜索</button><a href="admin.html">导入 / 管理书库 ↗</a></form>
+    <header class="library-heading"><div><p>PERSONAL ARCHIVE / LOCAL ONLY</p><h2 id="library-title">我的书库</h2><small>真实藏书独立于虚构展品。支持按书目或跨书全文检索并直达页码。</small></div><button id="library-close" type="button" aria-label="关闭我的书库">×</button></header>
+    <form id="library-search-form" class="library-filters"><label>检索<input id="library-query" type="search" placeholder="标题、作者、分类或正文关键词" maxlength="300" /></label><label>范围<select id="library-scope"><option value="catalog">搜书目</option><option value="fulltext">搜正文全文</option></select></label><label>集合<select id="library-collection"><option value="">全部集合</option></select></label><button type="submit">搜索</button><a href="admin.html">导入 / 管理书库 ↗</a></form>
     <p id="library-status" role="status" aria-live="polite"></p>
     <div id="library-results" class="library-results" aria-busy="false"></div>
     <footer class="library-pagination"><button id="library-prev" type="button">上一页</button><span id="library-page"></span><button id="library-next" type="button">下一页</button><button id="library-refresh" type="button">刷新</button></footer>`;
   document.querySelector('#app')!.append(panel);
   const query = panel.querySelector<HTMLInputElement>('#library-query')!;
+  const scope = panel.querySelector<HTMLSelectElement>('#library-scope')!;
   const collection = panel.querySelector<HTMLSelectElement>('#library-collection')!;
   const status = panel.querySelector<HTMLElement>('#library-status')!;
   const results = panel.querySelector<HTMLElement>('#library-results')!;
@@ -50,7 +51,7 @@ export function installLibraryPanel({ onRead, onOpen, onClose }: {
   panel.addEventListener('close', () => { if (!panel.open) release(); });
   panel.querySelector('#library-close')!.addEventListener('click', close);
 
-  async function choose(id: string) {
+  async function choose(id: string, initialPage?: number) {
     if (choosing || !panel.open) return;
     choosing = true;
     const request = ++generation;
@@ -61,7 +62,7 @@ export function installLibraryPanel({ onRead, onOpen, onClose }: {
       if (request !== generation || !panel.open) return;
       handedOff = true;
       close();
-      await onRead(book, trigger);
+      await onRead(book, trigger, initialPage);
     } catch (error) {
       if (!handedOff && request !== generation) return;
       if (!panel.open) await open();
@@ -75,6 +76,44 @@ export function installLibraryPanel({ onRead, onOpen, onClose }: {
     results.setAttribute('aria-busy', 'true');
     results.replaceChildren();
     previous.disabled = next.disabled = true;
+    const trimmed = query.value.trim();
+    if (scope.value === 'fulltext') {
+      if (!trimmed) {
+        pageLabel.textContent = '全文检索';
+        message('请输入要搜索的正文关键词（支持中文短语跨书检索）。');
+        results.setAttribute('aria-busy', 'false');
+        return;
+      }
+      message('正在执行跨书全文检索…');
+      try {
+        const search = await client.searchFullText(trimmed, collection.value);
+        if (request !== generation || !panel.open) return;
+        for (const hit of search.hits) {
+          const card = document.createElement('article');
+          card.className = 'library-card';
+          card.dataset.bookId = hit.bookId;
+          const image = document.createElement('img');
+          image.src = hit.coverUrl; image.alt = ''; image.loading = 'lazy'; image.width = 160; image.height = 210;
+          const info = document.createElement('div');
+          const title = document.createElement('h3'); title.textContent = hit.title;
+          const pageBadge = document.createElement('p'); pageBadge.className = 'library-hit-page';
+          pageBadge.textContent = `命中第 ${hit.page} 页${hit.author ? ` · ${hit.author}` : ''}`;
+          const snippet = document.createElement('small'); snippet.className = 'library-hit-snippet';
+          snippet.textContent = hit.snippet;
+          const read = document.createElement('button'); read.type = 'button'; read.textContent = `直达第 ${hit.page} 页`;
+          read.addEventListener('click', () => { void choose(hit.bookId, hit.page); });
+          info.append(title, pageBadge, snippet, read); card.append(image, info); results.append(card);
+        }
+        pageLabel.textContent = `共 ${search.hits.length} 条命中`;
+        message(search.hits.length ? `在已上架藏书正文中找到 ${search.hits.length} 处匹配` : '未在已上架藏书正文中找到匹配段落。');
+      } catch (error) {
+        if (request === generation && panel.open) {
+          message(error instanceof Error ? error.message : '全文检索失败，请重试。', true);
+          pageLabel.textContent = '—';
+        }
+      } finally { if (request === generation) results.setAttribute('aria-busy', 'false'); }
+      return;
+    }
     message('正在读取本地书目…');
     try {
       const response = await client.books({ q: query.value.trim(), collection: collection.value, page, pageSize });
@@ -122,6 +161,7 @@ export function installLibraryPanel({ onRead, onOpen, onClose }: {
     if (panel.open) query.focus({ preventScroll: true });
   }
   panel.querySelector('#library-search-form')!.addEventListener('submit', event => { event.preventDefault(); page = 1; void load(); });
+  scope.addEventListener('change', () => { page = 1; void load(); });
   collection.addEventListener('change', () => { page = 1; void load(); });
   previous.addEventListener('click', () => { --page; void load(); });
   next.addEventListener('click', () => { ++page; void load(); });

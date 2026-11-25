@@ -205,7 +205,7 @@ function start() {
   function readerInstance(create: typeof createReader) {
     return reader ??= create({ renderer, camera, controls: rig.controls, invalidate, onClose: () => { picking.clear(); resize(); } });
   }
-  async function readLibraryBook(book: LibraryBook, trigger: HTMLElement) {
+  async function readLibraryBook(book: LibraryBook, trigger: HTMLElement, initialPage?: number) {
     const request = ++readerRequest;
     walk.clearInput(); picking.clear(); reader?.close();
     const { createReader } = await import('./reader');
@@ -213,6 +213,7 @@ function start() {
     rig.settle();
     readerInstance(createReader).open({
       bookId: book.id,
+      initialPage,
       title: book.title, author: book.author, file: book.fileUrl,
       sourceUrl: book.sourceUrl, license: book.license, licenseEvidence: book.rightsUrl,
       attribution: [book.author || '作者未填写', book.license || '个人使用 · 未审核分发许可', `文档版本 ${book.versionId.slice(0, 8)}`].join(' · '),

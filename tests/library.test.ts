@@ -419,3 +419,33 @@ test('annotations CRUD persists highlight rects, notes, and colors', async () =>
     assert.equal((await json<Array<unknown>>(app, `/api/books/${bookId}/annotations`)).length, 0);
   });
 });
+
+test('cross-book FTS5 search finds 2-char and 3-char CJK queries and cleans up on delete', async () => {
+  await isolated(async app => {
+    const job = await upload(app, 'fts-sample.pdf', sample);
+    assert.equal(job.status, 'ready');
+    const bookId = job.bookId!;
+    await json<LibraryBook>(app, `/api/books/${bookId}`, 'PATCH', { published: true, collection: '测试书架' });
+
+    const shortSearch = await json<{ hits: Array<{ bookId: string; page: number; snippet: string }> }>(
+      app, `/api/search?q=${encodeURIComponent('看书')}`,
+    );
+    assert.ok(shortSearch.hits.some(hit => hit.bookId === bookId && hit.snippet.includes('看书')));
+
+    const trigramSearch = await json<{ hits: Array<{ bookId: string; page: number; snippet: string }> }>(
+      app, `/api/search?q=${encodeURIComponent('喜欢看')}&collection=${encodeURIComponent('测试书架')}`,
+    );
+    assert.ok(trigramSearch.hits.some(hit => hit.bookId === bookId && hit.snippet.includes('喜欢看')));
+
+    const del = await fetch(`${app.base}/api/books/${bookId}`, {
+      method: 'DELETE',
+      headers: { 'X-Library-Token': app.token },
+    });
+    assert.equal(del.status, 204);
+
+    const afterDelete = await json<{ hits: Array<{ bookId: string }> }>(
+      app, `/api/search?q=${encodeURIComponent('喜欢看')}`,
+    );
+    assert.equal(afterDelete.hits.length, 0);
+  });
+});
