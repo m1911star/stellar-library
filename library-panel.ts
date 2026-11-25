@@ -2,8 +2,9 @@ import { LibraryClient } from './library-client';
 import type { LibraryBook } from './library-contract';
 import './library-panel.css';
 
-export function installLibraryPanel({ onRead, onOpen, onClose }: {
+export function installLibraryPanel({ onRead, onLocate, onOpen, onClose }: {
   onRead: (book: LibraryBook, trigger: HTMLElement, initialPage?: number) => Promise<void>;
+  onLocate?: (book: LibraryBook) => void;
   onOpen: () => void;
   onClose: () => void;
 }) {
@@ -100,9 +101,23 @@ export function installLibraryPanel({ onRead, onOpen, onClose }: {
           pageBadge.textContent = `命中第 ${hit.page} 页${hit.author ? ` · ${hit.author}` : ''}`;
           const snippet = document.createElement('small'); snippet.className = 'library-hit-snippet';
           snippet.textContent = hit.snippet;
+          const actionRow = document.createElement('div');
+          actionRow.className = 'library-card-actions';
           const read = document.createElement('button'); read.type = 'button'; read.textContent = `直达第 ${hit.page} 页`;
           read.addEventListener('click', () => { void choose(hit.bookId, hit.page); });
-          info.append(title, pageBadge, snippet, read); card.append(image, info); results.append(card);
+          actionRow.append(read);
+          if (onLocate) {
+            const locate = document.createElement('button'); locate.type = 'button'; locate.className = 'library-locate-btn'; locate.textContent = '馆内光带定位';
+            locate.addEventListener('click', async () => {
+              try {
+                const fullBook = await client.book(hit.bookId);
+                close();
+                onLocate(fullBook);
+              } catch {}
+            });
+            actionRow.append(locate);
+          }
+          info.append(title, pageBadge, snippet, actionRow); card.append(image, info); results.append(card);
         }
         pageLabel.textContent = `共 ${search.hits.length} 条命中`;
         message(search.hits.length ? `在已上架藏书正文中找到 ${search.hits.length} 处匹配` : '未在已上架藏书正文中找到匹配段落。');
@@ -134,9 +149,17 @@ export function installLibraryPanel({ onRead, onOpen, onClose }: {
         const title = document.createElement('h3'); title.textContent = book.title;
         const author = document.createElement('p'); author.textContent = book.author || '作者未填写';
         const detail = document.createElement('small'); detail.textContent = [book.collection, book.category, `${book.pageCount} 页`].filter(Boolean).join(' · ');
+        const actionRow = document.createElement('div');
+        actionRow.className = 'library-card-actions';
         const read = document.createElement('button'); read.type = 'button'; read.textContent = '开始阅读';
         read.addEventListener('click', () => { void choose(book.id); });
-        info.append(title, author, detail, read); card.append(image, info); results.append(card);
+        actionRow.append(read);
+        if (onLocate) {
+          const locate = document.createElement('button'); locate.type = 'button'; locate.className = 'library-locate-btn'; locate.textContent = '光带寻书';
+          locate.addEventListener('click', () => { close(); onLocate(book); });
+          actionRow.append(locate);
+        }
+        info.append(title, author, detail, actionRow); card.append(image, info); results.append(card);
       }
       const pages = Math.max(1, Math.ceil(total / pageSize));
       pageLabel.textContent = `${page} / ${pages}`;

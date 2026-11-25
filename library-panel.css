@@ -35,6 +35,9 @@
 .library-card p { margin: 0 0 5px; color: #aac3bf; font-size: 12px; overflow-wrap: anywhere; }
 .library-card small { display: block; color: #99b0b4; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .library-card button { margin-top: 12px; width: 100%; }
+.library-card-actions { display: flex; gap: 8px; margin-top: 12px; }
+.library-card-actions button { margin-top: 0; flex: 1; }
+.library-locate-btn { background: #102a36 !important; border-color: rgba(145, 233, 223, 0.45) !important; color: var(--cyan) !important; }
 .library-hit-page { color: var(--gold) !important; font-weight: 500; }
 .library-hit-snippet { color: #c7d9d6 !important; line-height: 1.65; }
 .library-pagination { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; margin-top: 24px; }

@@ -1,384 +1,525 @@
 import * as THREE from 'three';
-import { createScene } from './scene';
-import { EXHIBITS, buildDisplaySlots, type SceneDisplaySlot } from './exhibits';
-import { installViewer } from './viewer-contract';
-import { createCameraRig } from './rigs/camera-orbit-follow';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createSanctuaryScene, type InteractableKind } from './sanctuary-scene';
+import { createFpsController } from './fps-controller';
 import { createPostStack } from './rigs/post-stack';
-import { createCharacters } from './characters';
-import { $, announce, caption } from './dom';
-import { installMusicPlayer } from './music-player';
 import { createRenderLoop, type RenderLoop } from './render-loop';
-import { createPicking } from './picking';
-import { createWalkMode } from './walk-mode';
-import { installLayoutControls } from './layout-controls';
+import { createWayfinder } from './wayfinder';
+import { createSpatialAudio } from './spatial-audio';
+import { BUILDING, FLOORS, type FloorIndex } from './architecture-layout';
+import { $, announce } from './dom';
+import { installMusicPlayer } from './music-player';
 import type { createReader } from './reader';
 import type { createEpubReader } from './reader-epub';
 import type { LibraryBook } from './library-contract';
 import type { installLibraryPanel } from './library-panel';
 
-type ViewName = 'overview' | 'atrium' | 'gallery' | 'zenith';
-const VIEW_LABELS: Record<ViewName, [string, string, string]> = {
-  overview: ['01', '全馆总览', '七层回廊，一座文明的记忆宫殿。'],
-  atrium: ['02', '星核中庭', '在星光之下，聆听跨越世纪的回声。'],
-  gallery: ['03', '空中书廊', '沿着悬浮回廊，寻找下一段故事。'],
-  zenith: ['04', '穹顶俯瞰', '让每一条路径，都通向未知的世界。'],
-};
-const isView = (name: string | undefined): name is ViewName => !!name && Object.hasOwn(VIEW_LABELS, name);
+declare global {
+  interface Window {
+    __sceneReady?: boolean;
+    __sanctuary?: {
+      getState: () => unknown;
+      teleport: (x: number, y: number, z: number, yaw?: number, pitch?: number) => void;
+      callElevator: (floor: FloorIndex) => void;
+      openLibrary: () => Promise<void>;
+    };
+  }
+}
 
 function start() {
-  const canvas = $<HTMLCanvasElement>('#world'), viewport = canvas.parentElement!;
-  const portrait = viewport.clientWidth / viewport.clientHeight < 0.85;
+  const canvas = $<HTMLCanvasElement>('#world');
+  const viewport = canvas.parentElement!;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const VIEWS: Record<ViewName, { position: number[]; target: number[] }> = {
-    overview: { position: portrait ? [95, 64, 181] : [30, 39, 117], target: [0, 24, -5] },
-    atrium: { position: [10, 27.2, 35.5], target: [0, 25, -2] },
-    gallery: { position: [-25, 24.2, 11], target: [-27, 23, -26] },
-    zenith: { position: [22, 98, 47], target: [0, 15, -6] },
-  };
+
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  // ponytail: cap fill-rate rather than adding an adaptive quality system; profile before adding one.
-  renderer.setPixelRatio(Math.min(devicePixelRatio, portrait ? 1.4 : 1.65));
-  const camera = new THREE.PerspectiveCamera(portrait ? 55 : 43, 1, 0.12, 1400);
-  const world = createScene({ renderer });
-  const characters = createCharacters({
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.08, 450);
+  // Dummy OrbitControls kept disabled during FPS roaming, handed only to the 3D PDF reader snapshot contract.
+  const readerControls = new OrbitControls(camera, canvas);
+  readerControls.enabled = false;
+
+  const world = createSanctuaryScene({ renderer });
+  const wayfinder = createWayfinder(world.scene);
+  const sfx = createSpatialAudio();
+  const post = createPostStack({
+    renderer,
     scene: world.scene,
-    artifactPositions: world.artifacts.map(artifact => ({ x: artifact.root.position.x, y: artifact.floorY, z: artifact.root.position.z })),
-    assets: world.assets,
-    onReady: () => loop?.invalidate(),
+    camera,
+    bloom: { threshold: 1.35, strength: 0.42, radius: 0.55 },
+    vignette: 0.16,
+    toneMapping: { mode: 'ACESFilmic', exposure: 1.08 },
   });
-  const post = createPostStack({ renderer, scene: world.scene, camera,
-    bloom: { threshold: 1.2, strength: 0.65, radius: 0.65 }, vignette: 0.22,
-    toneMapping: { mode: 'ACESFilmic', exposure: 1.05 },
-  });
-  let loop: RenderLoop | null = null, paused = reducedMotion.matches, warm = false, selected = -1;
-  let reader: ReturnType<typeof createReader> | null = null, readerRequest = 0;
+
+  let loop: RenderLoop | null = null;
+  let paused = reducedMotion.matches;
+  let warm = false;
+  let reader: ReturnType<typeof createReader> | null = null;
   let epubReader: ReturnType<typeof createEpubReader> | null = null;
-  const anyReaderActive = () => !!reader?.active || !!epubReader?.active;
-  const closeAllReaders = () => { reader?.close(); epubReader?.close(); };
+  let readerRequest = 0;
   let libraryPanel: ReturnType<typeof installLibraryPanel> | null = null;
   let libraryLoading: Promise<ReturnType<typeof installLibraryPanel>> | null = null;
-  let libraryControls = true;
+  let libraryBooksCache: LibraryBook[] = [];
+  let hoveredInteractable: InteractableKind | null = null;
+
+  const hudDrawer = $('#hud-drawer');
+  const hudMenuToggle = $<HTMLButtonElement>('#hud-menu-toggle');
+  const reticle = $('#fps-reticle');
+  const promptEl = $('#fps-prompt');
+  const promptText = $('#fps-prompt-text');
+  const elevatorHud = $('#elevator-hud');
+  const seatHud = $('#seat-hud');
+  const seatHudLabel = $('#seat-hud-label');
+  const wayfinderBanner = $('#fps-wayfinder-banner');
+  const wayfinderText = $('#fps-wayfinder-text');
+
+  const anyReaderActive = () => !!reader?.active || !!epubReader?.active;
+  const uiBlockingFps = () => anyReaderActive() || !!libraryPanel?.active || !hudDrawer.hidden;
   const invalidate = () => loop?.invalidate();
-  world.setOnEnvironmentReady(invalidate);
-  const rig = createCameraRig({ camera, canvas, views: VIEWS, invalidate,
-    limits: { minPolarDeg: 8, maxPolarDeg: 112, minDist: 4, maxDist: 290 } });
-  rig.controls.rotateSpeed = 0.56; rig.controls.zoomSpeed = 0.73;
-  const detail = $<HTMLDialogElement>('#book-detail'), readButton = $<HTMLButtonElement>('#read-book');
-  const count = $('#book-count');
-  count.textContent = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(world.stats.books);
-  count.title = `${world.stats.books.toLocaleString()} 册实际生成的三维藏书`;
-  count.dataset.count = String(world.stats.books);
 
-  let displaySlots: SceneDisplaySlot[] = buildDisplaySlots([]);
-  let syncGeneration = 0;
-  const slotTitle = (index: number) => displaySlots[index]?.title ?? EXHIBITS[index]?.title ?? '';
-  const picking = createPicking({ canvas, camera, world, blocked: () => anyReaderActive() || !!libraryPanel?.active || walk.active, getTitle: slotTitle, onPick: index => showBook(index) });
-  const walk = createWalkMode({ camera, canvas, rig, characters, detail, views: VIEWS, invalidate,
-    reading: () => anyReaderActive() || !!libraryPanel?.active, clearPointer: picking.clear, restoreView: name => view(name, true), openArtifact: index => showBook(index),
-    getTitle: slotTitle,
-    onSectorChange: sector => { world.selectSector(sector); invalidate(); } });
+  world.setOnAssetReady(invalidate);
+  world.setOnElevatorArrive(() => {
+    sfx.playElevatorChime(true);
+    invalidate();
+  });
 
-  function view(name: string, smooth = false) {
-    if (!isView(name)) return false;
-    libraryPanel?.close();
-    if (walk.active) walk.leave(false);
-    ++readerRequest; closeAllReaders();
-    if (detail.open) detail.close();
-    document.documentElement.dataset.view = name;
-    for (const button of document.querySelectorAll<HTMLElement>('[data-view]')) button.setAttribute('aria-pressed', String(button.dataset.view === name));
-    caption(...VIEW_LABELS[name]);
-    if (smooth && !reducedMotion.matches) {
-      const destination = new THREE.Vector3().fromArray(VIEWS[name].position), target = new THREE.Vector3().fromArray(VIEWS[name].target);
-      const direction = destination.clone().sub(target);
-      rig.focus(target.toArray(), direction.length(), direction.toArray());
-    } else rig.setView(name);
-    invalidate(); return true;
+  function updateFloorHud(floorIndex: FloorIndex) {
+    const spec = FLOORS[floorIndex];
+    $('#hud-floor-code').textContent = spec.code;
+    $('#hud-floor-name').textContent = spec.label.replace(/^[^·]+·\s*/u, '');
+    $('#hud-floor-sub').textContent = spec.subtitle;
   }
+
+  function closeAllReaders() {
+    reader?.close();
+    epubReader?.close();
+  }
+
+  function setDrawerOpen(open: boolean) {
+    hudDrawer.hidden = !open;
+    hudMenuToggle.setAttribute('aria-expanded', String(open));
+    if (open && document.pointerLockElement === canvas) document.exitPointerLock();
+    invalidate();
+  }
+
+  const fps = createFpsController({
+    camera,
+    canvas,
+    colliderMeshes: world.colliderMeshes,
+    getElevator: world.getElevatorState,
+    blocked: uiBlockingFps,
+    reducedMotion,
+    invalidate,
+    onFootstep: onStairs => sfx.playFootstep(onStairs),
+    onFloorChange: floorIndex => {
+      updateFloorHud(floorIndex);
+      announce(`抵达 ${FLOORS[floorIndex].label}`);
+    },
+    onInteract: () => {
+      if (hoveredInteractable) void activateInteractable(hoveredInteractable);
+    },
+    onCallElevatorFloor: floorIndex => {
+      sfx.playElevatorChime(false);
+      world.callElevator(floorIndex);
+      announce(`全景电梯前往 ${FLOORS[floorIndex].label}`);
+      invalidate();
+    },
+    onStandUp: () => {
+      seatHud.hidden = true;
+      sfx.playSoftClick();
+    },
+  });
+
   function resize() {
     const { width, height } = viewport.getBoundingClientRect();
     if (!width || !height) return;
-    renderer.setSize(width, height, false); post.setSize(width, height);
+    renderer.setSize(width, height, false);
+    post.setSize(width, height);
     camera.aspect = width / height;
-    if (!reader?.active && detail.open && innerWidth < 540) camera.setViewOffset(width, height, 0, height * 0.22, width, height);
-    else camera.clearViewOffset();
-    camera.updateProjectionMatrix(); reader?.resize(); invalidate();
+    camera.fov = anyReaderActive() ? 43 : 62;
+    camera.updateProjectionMatrix();
+    reader?.resize();
+    invalidate();
   }
-  function renderDetail(index: number) {
-    const record = displaySlots[index];
-    if (!record) return;
-    $('#detail-id').textContent = record.source === 'library' ? `PERSONAL / ${record.id}` : `ARCHIVE / ${record.id}`;
-    $('#detail-title').textContent = record.title; $('#detail-english').textContent = record.english;
-    $('#detail-category').textContent = record.category; $('#detail-year').textContent = record.year;
-    $('#detail-description').textContent = record.description;
-    readButton.hidden = !record.document;
-    $('#document-note').textContent = record.source === 'library'
-      ? `本机真实藏书 · 共 ${record.pageCount ?? '—'} 页，点击下方直接翻阅`
-      : record.document ? `阅读文档：${record.document.title}（独立的真实文档，非虚构典藏原著）` : '暂无可阅读内容';
-    const fictionNote = document.querySelector<HTMLElement>('.fiction-note');
-    if (fictionNote) {
-      fictionNote.textContent = record.source === 'library'
-        ? '来自本机私有书库的已上架藏书。'
-        : '这件藏品与背景故事均为虚构创作。';
-    }
-    detail.style.setProperty('--artifact-color', record.color);
-    document.documentElement.dataset.selection = record.id;
-  }
-  function showBook(index: number) {
-    if (!Number.isInteger(index) || !displaySlots[index]) return;
-    if (walk.active) { walk.clearInput(); walk.staleNearby(); }
-    ++readerRequest; reader?.close();
-    selected = index; world.select(index);
-    const record = displaySlots[index];
-    for (const button of document.querySelectorAll<HTMLElement>('[data-book]')) button.setAttribute('aria-pressed', String(Number(button.dataset.book) === index));
-    for (const button of document.querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', 'false');
-    renderDetail(index);
-    document.documentElement.dataset.view = 'artifact';
-    if (!detail.open) detail.show();
-    if (walk.active) walk.refreshNearby();
-    caption(String(index + 1).padStart(2, '0'), record.title, record.source === 'library' ? '个人藏书近观 · 点击开始阅读' : '典藏近观 · 拖拽检查封面与装帧');
-    const artifact = world.artifacts[index], direction = new THREE.Vector3(0.32, 0.20, 1).normalize();
-    artifact.root.rotation.y = Math.atan2(direction.x, direction.z);
-    const target = artifact.root.position.clone();
-    if (reducedMotion.matches) {
-      camera.position.copy(target).addScaledVector(direction, 8.7);
-      rig.controls.target.copy(target); rig.controls.update();
-    } else rig.focus(target.toArray(), 8.7, direction.toArray());
-    resize(); announce(`正在查看：${record.title}`); invalidate();
-  }
-  function loadCoverImage(url: string): Promise<HTMLImageElement | null> {
-    return new Promise(resolve => {
-      const image = new Image();
-      image.decoding = 'async';
-      image.onload = () => resolve(image);
-      image.onerror = () => resolve(null);
-      image.src = url;
+
+  function readerInstance(create: typeof createReader) {
+    return reader ??= create({
+      renderer,
+      camera,
+      controls: readerControls,
+      invalidate,
+      onClose: () => {
+        camera.fov = 62;
+        camera.updateProjectionMatrix();
+        resize();
+      },
     });
   }
-  function renderCatalogueList() {
-    const list = $('#book-list');
-    list.replaceChildren();
-    const realCount = displaySlots.filter(slot => slot.source === 'library').length;
-    const heading = document.querySelector<HTMLElement>('#collection-title');
-    const badge = document.querySelector<HTMLElement>('.section-heading > span');
-    if (heading) heading.textContent = realCount > 0 ? '展台藏书' : '文明典藏';
-    if (badge) badge.textContent = realCount > 0 ? `SHELF / ${String(realCount).padStart(2, '0')} REAL` : 'CURATED / 06';
-    for (const [i, record] of displaySlots.entries()) {
-      const button = document.createElement('button');
-      button.type = 'button'; button.className = 'book-item'; button.dataset.book = String(i);
-      button.dataset.source = record.source;
-      button.setAttribute('aria-pressed', String(i === selected)); button.setAttribute('aria-controls', 'book-detail');
-      button.style.setProperty('--book-color', record.color);
-      const number = document.createElement('span'); number.className = 'book-number'; number.textContent = String(i + 1).padStart(2, '0');
-      const swatch = document.createElement('span'); swatch.className = 'book-color'; swatch.setAttribute('aria-hidden', 'true');
-      const title = document.createElement('span'); title.className = 'book-title'; title.textContent = record.title;
-      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); icon.setAttribute('aria-hidden', 'true');
-      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use'); use.setAttribute('href', '#i-arrow'); icon.append(use);
-      button.append(number, swatch, title, icon); button.addEventListener('click', () => showBook(i)); list.append(button);
-    }
-  }
-  async function syncPersonalExhibits() {
-    const token = ++syncGeneration;
-    try {
-      const { LibraryClient } = await import('./library-client');
-      const client = new LibraryClient();
-      const page = await client.books({ published: 'true', page: 1, pageSize: EXHIBITS.length });
-      if (token !== syncGeneration) return;
-      displaySlots = buildDisplaySlots(page.items);
-      renderCatalogueList();
-      if (selected >= 0 && detail.open) renderDetail(selected);
-      if (walk.active) { walk.staleNearby(); walk.refreshNearby(); }
-      await Promise.all(displaySlots.map(async (slot, index) => {
-        if (slot.source === 'library' && slot.coverUrl) {
-          const image = await loadCoverImage(slot.coverUrl);
-          if (token !== syncGeneration) return;
-          world.setArtifactCover(index, { image, title: slot.title, author: slot.document?.author || slot.category, accent: slot.color });
-        } else {
-          world.setArtifactCover(index, null);
-        }
-      }));
-      if (token === syncGeneration) invalidate();
-    } catch {
-      // Static preview or offline local API keeps the default curated exhibits without noise.
-    }
-  }
-  renderCatalogueList();
-  function readerInstance(create: typeof createReader) {
-    return reader ??= create({ renderer, camera, controls: rig.controls, invalidate, onClose: () => { picking.clear(); resize(); } });
-  }
+
   function epubReaderInstance(create: typeof createEpubReader) {
-    return epubReader ??= create({ onClose: () => { picking.clear(); loop?.setActive(!document.hidden); resize(); } });
+    return epubReader ??= create({
+      onClose: () => {
+        loop?.setActive(!document.hidden);
+        resize();
+      },
+    });
   }
-  async function readLibraryBook(book: LibraryBook, trigger: HTMLElement, initialPage?: number) {
+
+  async function readLibraryBook(book: LibraryBook, trigger: HTMLElement | null, initialPage?: number) {
     const request = ++readerRequest;
-    walk.clearInput(); picking.clear(); closeAllReaders();
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    fps.clearInput();
+    closeAllReaders();
+    setDrawerOpen(false);
+    sfx.playBookPull();
+
     if (book.format === 'epub') {
       const { createEpubReader } = await import('./reader-epub');
       if (request !== readerRequest) return;
-      rig.settle();
       loop?.setActive(false);
       await epubReaderInstance(createEpubReader).open(book, trigger, initialPage);
       return;
     }
+
     const { createReader } = await import('./reader');
     if (request !== readerRequest) return;
-    rig.settle();
-    readerInstance(createReader).open({
-      bookId: book.id,
-      initialPage,
-      title: book.title, author: book.author, file: book.fileUrl,
-      sourceUrl: book.sourceUrl, license: book.license, licenseEvidence: book.rightsUrl,
-      attribution: [book.author || '作者未填写', book.license || '个人使用 · 未审核分发许可', `文档版本 ${book.versionId.slice(0, 8)}`].join(' · '),
-    }, trigger);
+    camera.fov = 43;
+    camera.updateProjectionMatrix();
+    readerInstance(createReader).open(
+      {
+        bookId: book.id,
+        initialPage,
+        title: book.title,
+        author: book.author,
+        file: book.fileUrl,
+        sourceUrl: book.sourceUrl,
+        license: book.license,
+        licenseEvidence: book.rightsUrl,
+        attribution: [book.author || '作者未填写', book.license || '个人使用 · 未审核分发许可', `文档版本 ${book.versionId.slice(0, 8)}`].join(' · '),
+      },
+      trigger,
+    );
     resize();
   }
+
+  function locateBookInSanctuary(book: LibraryBook) {
+    const loc = world.getBookLocation(book.id);
+    if (!loc) {
+      announce(`《${book.title}》尚未上架到实体书槽，可直接开始阅读。`);
+      return;
+    }
+    wayfinder.setTarget({ bookId: book.id, label: loc.label, floor: loc.floor, position: loc.position }, fps.getPosition());
+    wayfinderText.textContent = `光带导航中 → ${loc.label}`;
+    wayfinderBanner.hidden = false;
+    sfx.playSoftClick();
+    announce(`已开启地面光带导航，前往 ${loc.label}`);
+    invalidate();
+  }
+
   async function openLibrary(previewId?: string) {
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    setDrawerOpen(false);
     try {
       libraryLoading ??= import('./library-panel').then(({ installLibraryPanel }) => {
         libraryPanel = installLibraryPanel({
           onRead: readLibraryBook,
+          onLocate: locateBookInSanctuary,
           onOpen() {
-            ++readerRequest; reader?.close();
-            if (detail.open) detail.close();
-            walk.clearInput(); picking.clear(); rig.settle();
-            libraryControls = rig.controls.enabled; rig.controls.enabled = false;
+            ++readerRequest;
+            closeAllReaders();
+            fps.clearInput();
             loop?.setActive(false);
           },
           onClose() {
-            rig.controls.enabled = libraryControls; walk.clearInput();
-            loop?.setActive(!document.hidden); resize();
-            void syncPersonalExhibits();
+            fps.clearInput();
+            loop?.setActive(!document.hidden);
+            resize();
+            void syncPersonalBooks();
           },
         });
         return libraryPanel;
       });
       const panel = await libraryLoading;
-      if (previewId) await panel.preview(previewId); else await panel.open();
+      if (previewId) await panel.preview(previewId);
+      else await panel.open();
     } catch (error) {
       libraryLoading = null;
       announce(error instanceof Error ? error.message : '书库模块加载失败，请重试。');
     }
   }
-  $('#library-toggle').addEventListener('click', () => { void openLibrary(); });
-  readButton.addEventListener('click', async () => {
-    const record = displaySlots[selected], artifact = world.artifacts[selected];
-    const source = record?.document;
-    if (!source) return;
-    if (record.source === 'library' && record.libraryBookId && record.format === 'epub') {
-      const { LibraryClient } = await import('./library-client');
-      const book = await new LibraryClient().book(record.libraryBookId);
-      await readLibraryBook(book, readButton);
+
+  async function activateInteractable(item: InteractableKind) {
+    if (item.kind === 'book') {
+      if (item.book) {
+        await readLibraryBook(item.book, canvas);
+        return;
+      }
+      if (item.exhibit?.document) {
+        const request = ++readerRequest;
+        if (document.pointerLockElement === canvas) document.exitPointerLock();
+        fps.clearInput();
+        const { createReader } = await import('./reader');
+        if (request !== readerRequest) return;
+        camera.fov = 43;
+        camera.updateProjectionMatrix();
+        readerInstance(createReader).open(item.exhibit.document, canvas);
+        resize();
+        return;
+      }
+      announce(`《${item.exhibit?.title ?? '展品'}》为示例典藏，可在书库管理中导入你的真实 PDF 或 EPUB。`);
       return;
     }
-    const request = ++readerRequest;
-    readButton.disabled = true;
-    try {
-      const { createReader } = await import('./reader');
-      if (request !== readerRequest || !detail.open) return;
-      const activeReader = readerInstance(createReader);
-      picking.clear(); rig.settle(); activeReader.open(source, readButton, { texture: artifact.coverTexture, color: record.color }); resize();
-    } catch {
-      if (request === readerRequest) {
-        $('#document-note').textContent = '阅读模块加载失败，请重试。';
-        announce('阅读模块加载失败，请重试。');
-      }
-    } finally { readButton.disabled = false; }
-  });
-  $('#close-detail').addEventListener('click', () => detail.close());
-  $('#next-book').addEventListener('click', () => showBook((selected + 1) % EXHIBITS.length));
-  detail.addEventListener('close', () => {
-    if (detail.open) return;
-    ++readerRequest; reader?.close();
-    selected = -1; world.select(-1); document.documentElement.dataset.selection = '';
-    for (const button of document.querySelectorAll('[data-book]')) button.setAttribute('aria-pressed', 'false');
-    if (walk.active) walk.resume();
-    else if (document.documentElement.dataset.view === 'artifact') {
-      document.documentElement.dataset.view = 'free';
-      caption('—', '自由观察', '继续环绕探索，或选择一个新的视角。');
+    if (item.kind === 'seat') {
+      fps.sitAt(item.seat);
+      seatHudLabel.textContent = `已入座 · ${item.seat.label}`;
+      seatHud.hidden = false;
+      sfx.playSoftClick();
+      return;
     }
-    resize(); invalidate();
-  });
-  for (const button of document.querySelectorAll<HTMLElement>('[data-view]')) button.addEventListener('click', () => view(button.dataset.view!, true));
-  $('#enter').addEventListener('click', () => view('atrium', true));
-  $('#reset').addEventListener('click', () => view('overview', true));
-  $('.brand').addEventListener('click', event => { event.preventDefault(); view('overview', true); });
-
-  function updateMotionControl() {
-    $('#control').setAttribute('aria-pressed', String(paused));
-    $('#control').setAttribute('aria-label', paused ? '恢复场景动画' : '暂停场景动画');
-    $('#motion-label').textContent = paused ? '播放' : '暂停';
-    $('#motion-icon').textContent = paused ? '▷' : 'Ⅱ';
-    document.documentElement.dataset.motion = paused ? 'paused' : 'playing'; invalidate();
+    if (item.kind === 'elevator-call') {
+      sfx.playElevatorChime(false);
+      world.callElevator(item.floor);
+      announce(`正在呼叫全景电梯至 ${FLOORS[item.floor].code}`);
+      invalidate();
+      return;
+    }
+    if (item.kind === 'elevator-floor') {
+      sfx.playElevatorChime(false);
+      world.callElevator(item.targetFloor);
+      announce(`全景电梯前往 ${FLOORS[item.targetFloor].label}`);
+      invalidate();
+      return;
+    }
+    if (item.kind === 'kiosk') {
+      sfx.playSoftClick();
+      await openLibrary();
+    }
   }
-  $('#control').addEventListener('click', () => { paused = !paused; updateMotionControl(); });
-  reducedMotion.addEventListener('change', event => { if (event.matches) { paused = true; updateMotionControl(); } });
-  $('#lighting').addEventListener('click', () => {
-    warm = !warm; world.setWarm(warm);
-    $('#lighting').setAttribute('aria-pressed', String(warm)); $('#lighting span').textContent = warm ? '暖光' : '星夜';
-    document.documentElement.dataset.lighting = warm ? 'warm' : 'night';
-    announce(warm ? '已切换暖光照明' : '已切换星夜照明'); invalidate();
+
+  async function syncPersonalBooks() {
+    try {
+      const { LibraryClient } = await import('./library-client');
+      const client = new LibraryClient();
+      const page = await client.books({ published: 'true', page: 1, pageSize: 100 });
+      libraryBooksCache = page.items;
+      world.populateLibraryBooks(page.items);
+      invalidate();
+    } catch {
+      // Static preview or offline local service cleanly keeps curated exhibits on shelves.
+    }
+  }
+
+  // Center-screen reticle raycast for nearby interactables
+  const raycaster = new THREE.Raycaster();
+  const centerNdc = new THREE.Vector2(0, 0);
+  let lastRayCheck = 0;
+
+  function updateReticleRaycast(now: number) {
+    if (uiBlockingFps() || fps.seated) {
+      hoveredInteractable = null;
+      world.setHoveredSlot(null);
+      promptEl.hidden = true;
+      reticle.dataset.active = 'false';
+      return;
+    }
+    if (now - lastRayCheck < 55) return;
+    lastRayCheck = now;
+
+    raycaster.setFromCamera(centerNdc, camera);
+    raycaster.far = 4.6;
+    const hits = raycaster.intersectObjects(world.interactableMeshes, false);
+    const hit = hits[0];
+    const data = hit?.object.userData.interactable as InteractableKind | undefined;
+    hoveredInteractable = data ?? null;
+    if (data) {
+      reticle.dataset.active = 'true';
+      promptText.textContent = data.label;
+      promptEl.hidden = false;
+      world.setHoveredSlot(data.kind === 'book' ? data.slotId : null);
+    } else {
+      reticle.dataset.active = 'false';
+      promptEl.hidden = true;
+      world.setHoveredSlot(null);
+    }
+  }
+
+  // HUD Button Wiring
+  $('#library-toggle').addEventListener('click', () => { void openLibrary(); });
+  hudMenuToggle.addEventListener('click', () => setDrawerOpen(Boolean(hudDrawer.hidden)));
+  $('#hud-drawer-close').addEventListener('click', () => setDrawerOpen(false));
+  $('#fps-wayfinder-clear').addEventListener('click', () => {
+    wayfinder.clear();
+    wayfinderBanner.hidden = true;
+    invalidate();
   });
-  const layout = installLayoutControls({ resize, invalidate });
+  $('#seat-stand').addEventListener('click', () => fps.standUp());
+  $('#seat-open-library').addEventListener('click', () => { void openLibrary(); });
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-teleport]')) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.teleport;
+      setDrawerOpen(false);
+      if (target === 'spawn') {
+        fps.teleportTo(BUILDING.spawn.x, BUILDING.spawn.y, BUILDING.spawn.z, BUILDING.spawn.yaw, BUILDING.spawn.pitch);
+        return;
+      }
+      const floorIndex = Number(target) as FloorIndex;
+      const y = FLOORS[floorIndex].y;
+      if (floorIndex === 0) fps.teleportTo(0, y, 16.2, 0, 0.04);
+      else if (floorIndex === 1) fps.teleportTo(0, y, BUILDING.skybridge2F.z, 0, -0.05);
+      else fps.teleportTo(0, y, 14.5, 0, 0.02);
+      sfx.playSoftClick();
+    });
+  }
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-elev-floor]')) {
+    btn.addEventListener('click', () => {
+      const floorIndex = Number(btn.dataset.elevFloor) as FloorIndex;
+      setDrawerOpen(false);
+      sfx.playElevatorChime(false);
+      world.callElevator(floorIndex);
+      invalidate();
+    });
+  }
+
+  const lightingBtn = $<HTMLButtonElement>('#lighting');
+  lightingBtn.addEventListener('click', () => {
+    warm = !warm;
+    world.setWarm(warm);
+    lightingBtn.setAttribute('aria-pressed', String(warm));
+    lightingBtn.textContent = warm ? '灯光：暖白' : '灯光：星夜';
+    invalidate();
+  });
+
+  const sfxBtn = $<HTMLButtonElement>('#sfx-toggle');
+  const syncSfxButton = () => {
+    sfxBtn.setAttribute('aria-pressed', String(sfx.muted));
+    sfxBtn.textContent = sfx.muted ? '空间音效：关' : '空间音效：开';
+  };
+  syncSfxButton();
+  sfxBtn.addEventListener('click', () => {
+    sfx.setMuted(!sfx.muted);
+    syncSfxButton();
+  });
+
+  const motionBtn = $<HTMLButtonElement>('#control');
+  const syncMotionButton = () => {
+    motionBtn.setAttribute('aria-pressed', String(paused));
+    motionBtn.textContent = paused ? '星核动画：已暂停' : '星核动画：运行中';
+  };
+  syncMotionButton();
+  motionBtn.addEventListener('click', () => {
+    paused = !paused;
+    syncMotionButton();
+    invalidate();
+  });
+
+  $('#fullscreen').addEventListener('click', () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void document.documentElement.requestFullscreen?.().catch(() => {});
+  });
+
+  // Mobile touch pad bindings
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-touch-move]')) {
+    const code = btn.dataset.touchMove!;
+    const press = (down: boolean) => {
+      document.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
+    };
+    btn.addEventListener('pointerdown', e => { e.preventDefault(); press(true); });
+    btn.addEventListener('pointerup', () => press(false));
+    btn.addEventListener('pointercancel', () => press(false));
+    btn.addEventListener('pointerleave', () => press(false));
+  }
 
   document.addEventListener('keydown', event => {
     if (libraryPanel?.active) return;
     if (epubReader?.active) { epubReader.keydown(event); return; }
     if (reader?.active) { reader.keydown(event); return; }
-    if (event.key === 'Escape' && detail.open) { detail.close(); return; }
-    if (walk.keydown(event)) return;
-    if (event.target !== canvas && event.target !== document.body) return;
-    if ('1234'.includes(event.key) && event.key.length === 1) { event.preventDefault(); view(Object.keys(VIEWS)[Number(event.key) - 1], true); }
-    if (event.code === 'Space') { event.preventDefault(); paused = !paused; updateMotionControl(); }
-    if (event.key === 'Home') { event.preventDefault(); view('overview'); }
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '-', '='].includes(event.key)) {
+    if (event.key === 'Tab') {
       event.preventDefault();
-      const offset = camera.position.clone().sub(rig.controls.target);
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), event.key === 'ArrowLeft' ? -0.09 : 0.09);
-      else offset.setLength(THREE.MathUtils.clamp(offset.length() * (['ArrowUp', '+', '='].includes(event.key) ? 0.9 : 1.1), 4, 290));
-      camera.position.copy(rig.controls.target).add(offset); rig.controls.update(); invalidate();
+      void openLibrary();
+      return;
+    }
+    if (event.key === 'Escape' && !hudDrawer.hidden) {
+      event.preventDefault();
+      setDrawerOpen(false);
     }
   });
 
-  let ready = false, frames = 0;
-  const viewer = installViewer({ camera, controls: rig.controls, renderer, views: VIEWS, setView: name => view(name), invalidate, frames: () => frames, walkState: characters.getState });
-  const idle = { x: 0, z: 0, pressed: false };
-  loop = createRenderLoop({ draw(dt) {
-    ++frames;
-    const reading = !!reader?.active, walking = walk.active && !detail.open && !reading;
-    let characterMoved = false, walkingInput = false;
-    if (!reading) {
-      const movement = walking ? walk.input() : idle;
-      walkingInput = movement.pressed;
-      characterMoved = characters.updatePlayer(movement, dt);
-      characterMoved = characters.updateNpcs(paused ? 0 : dt) || characterMoved;
-      if (characterMoved && walking) walk.refreshNearby();
-    }
-    const readingMoved = reading ? reader!.update(dt) : false;
-    const moved = reading ? false : world.update(paused ? 0 : dt);
-    const cameraChanged = reading ? false : rig.update(dt);
-    const followChanged = walking && walk.follow();
-    if (reading) renderer.render(reader!.scene, camera); else post.render(dt);
-    viewer.markReady();
-    if (!ready) { ready = true; $('#loading').hidden = true; viewport.setAttribute('aria-busy', 'false'); }
-    return moved || cameraChanged || readingMoved || characterMoved || followChanged || walkingInput;
-  } });
-  const observer = new ResizeObserver(resize); observer.observe(viewport);
-  document.addEventListener('visibilitychange', () => { walk.clearInput(); loop!.setActive(!document.hidden && !libraryPanel?.active); });
-  canvas.addEventListener('webglcontextlost', event => {
-    event.preventDefault(); loop!.setActive(false); $('#error').hidden = false;
-    $('#error').textContent = '浏览器暂停了图形上下文。请刷新页面以重新打开档案馆。';
+  // Expose lightweight diagnostics for verification
+  window.__sanctuary = {
+    getState: () => ({
+      fps: fps.getState(),
+      elevator: { y: world.getElevatorState().y, targetFloor: world.getElevatorState().targetFloor, moving: world.getElevatorState().moving },
+      booksOnShelves: libraryBooksCache.length,
+      hovered: hoveredInteractable?.label ?? null,
+      wayfinder: wayfinder.getTarget()?.label ?? null,
+      draws: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      textures: renderer.info.memory.textures,
+    }),
+    teleport: (x, y, z, yaw, pitch) => fps.teleportTo(x, y, z, yaw, pitch),
+    callElevator: floor => world.callElevator(floor),
+    openLibrary: () => openLibrary(),
+  };
+
+  let ready = false;
+  loop = createRenderLoop({
+    draw(dt) {
+      const reading3d = !!reader?.active;
+      let moving = false;
+      if (!reading3d) {
+        moving = fps.update(dt) || moving;
+        moving = world.update(dt, paused) || moving;
+        moving = wayfinder.update(dt, fps.getPosition()) || moving;
+        if (!wayfinder.getTarget() && !wayfinderBanner.hidden) wayfinderBanner.hidden = true;
+        elevatorHud.hidden = !world.getElevatorState().inside(fps.getPosition()) || uiBlockingFps();
+        updateReticleRaycast(performance.now());
+        post.render(dt);
+      } else {
+        moving = reader!.update(dt);
+        renderer.render(reader!.scene, camera);
+      }
+      if (!ready) {
+        ready = true;
+        window.__sceneReady = true;
+        $('#loading').hidden = true;
+        viewport.setAttribute('aria-busy', 'false');
+      }
+      return moving;
+    },
+  });
+
+  const observer = new ResizeObserver(resize);
+  observer.observe(viewport);
+  document.addEventListener('visibilitychange', () => {
+    fps.clearInput();
+    loop?.setActive(!document.hidden && !libraryPanel?.active && !epubReader?.active);
   });
   addEventListener('pagehide', event => {
-    if (event.persisted) { loop!.setActive(false); return; }
-    observer.disconnect(); reader?.dispose(); epubReader?.dispose(); loop!.dispose(); post.dispose(); rig.dispose(); world.dispose(); renderer.dispose();
+    if (event.persisted) { loop?.setActive(false); return; }
+    observer.disconnect();
+    reader?.dispose();
+    epubReader?.dispose();
+    fps.dispose();
+    wayfinder.dispose();
+    sfx.dispose();
+    loop?.dispose();
+    post.dispose();
+    world.dispose();
+    renderer.dispose();
   }, { once: true });
-  addEventListener('pageshow', event => { if (event.persisted) loop!.setActive(!document.hidden && !libraryPanel?.active); });
-  updateMotionControl(); document.documentElement.dataset.lighting = 'night'; layout.setSidebar(true);
-  view('overview'); resize(); loop.setActive(!document.hidden);
-  void syncPersonalExhibits();
+
+  updateFloorHud(0);
+  resize();
+  loop.setActive(!document.hidden);
+  void syncPersonalBooks();
+
   const previewId = new URLSearchParams(location.search).get('book');
   if (previewId) void openLibrary(previewId);
 }
@@ -391,7 +532,8 @@ catch (error) {
 }
 try { start(); }
 catch (error) {
-  $('#loading').hidden = true; $('#error').hidden = false;
-  $('#error').textContent = '档案馆暂时无法启动。请使用启用硬件加速的新版 Chrome、Edge 或 Safari，并刷新重试。';
+  $('#loading').hidden = true;
+  $('#error').hidden = false;
+  $('#error').textContent = '星穹档案馆暂时无法启动。请使用启用 WebGL 2 的新版 Chrome、Edge 或 Safari，并刷新重试。';
   console.error(error);
 }

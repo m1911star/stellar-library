@@ -18,7 +18,8 @@
     "@napi-rs/canvas": "1.0.1",
     "pdfjs-dist": "6.3.289",
     "postprocessing": "6.39.4",
-    "three": "0.180.0"
+    "three": "0.180.0",
+    "three-mesh-bvh": "^0.10.0"
   },
   "devDependencies": {
     "@types/node": "24.12.0",

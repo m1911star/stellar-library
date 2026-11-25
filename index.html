@@ -3,48 +3,103 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#060e17" />
-    <meta name="description" content="在群星之间探索一座巨型图书馆。操纵角色自由漫游，与访客和六件文明典藏相遇，并阅读真实 3D PDF。" />
+    <meta name="theme-color" content="#050b12" />
+    <meta name="description" content="第一人称星穹档案馆。在三层连通的科幻空间中走楼梯、乘全景电梯、从实体书架抽书、入座阅读真实 PDF 与 EPUB。" />
     <title>星穹档案馆 · The Astral Archive</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%2308121d'/%3E%3Cpath d='M8 12l12 5 12-5v18l-12 5-12-5zM20 17v18M8 12l12-5 12 5' fill='none' stroke='%237bded8' stroke-width='2'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <svg class="icon-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-      <symbol id="i-archive" viewBox="0 0 24 24"><path d="m3 7 9 4 9-4-9-4-9 4Zm0 0v11l9 4 9-4V7M12 11v11M7.5 5l9 4"/></symbol>
-      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
-      <symbol id="i-orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-35 12 12)"/></symbol>
-      <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 5C8 2 4 3 2 4v15c4-2 7-1 10 1 3-2 6-3 10-1V4c-2-1-6-2-10 1Zm0 0v15"/></symbol>
-      <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
-      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5L2 8Zm0 5 10 5 10-5M2 18l10 5 10-5"/></symbol>
-      <symbol id="i-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></symbol>
-      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
-      <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m-3-11v6"/></symbol>
-      <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 8"/></symbol>
-      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
-      <symbol id="i-mouse" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v7"/></symbol>
-      <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="m10 8-2 5 3 2-2 6m5-13 2 5-3 2 2 6m-4-10h2"/></symbol>
-    </svg>
     <main id="app">
       <div class="viewport" aria-busy="true">
-        <canvas id="world" tabindex="0" aria-label="交互式星穹图书馆。拖拽旋转，滚轮缩放。也可使用下方视角按钮和左侧典藏索引。"></canvas>
-        <div class="reticle" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-        <span id="hover-hint" hidden>查看典藏</span>
+        <canvas id="world" tabindex="0" aria-label="第一人称星穹档案馆。点击锁定视角或拖拽环顾，WASD 移动，Shift 轻跑，E 交互，Tab 打开书库与快捷面板。"></canvas>
+        <!-- Minimal centered FPS crosshair & contextual E prompt -->
+        <div id="fps-reticle" class="fps-reticle" aria-hidden="true"><span></span></div>
+        <div id="fps-prompt" class="fps-prompt" role="status" aria-live="polite" hidden>
+          <kbd>E</kbd><span id="fps-prompt-text"></span>
+        </div>
+        <div id="fps-wayfinder-banner" class="fps-wayfinder-banner" hidden>
+          <span id="fps-wayfinder-text"></span>
+          <button id="fps-wayfinder-clear" type="button">关闭导航</button>
+        </div>
       </div>
-      <header class="topbar">
-        <a class="brand" href="#" aria-label="星穹档案馆，返回全景">
-          <span class="brand-mark"><svg><use href="#i-archive"/></svg></span>
-          <span><strong>星穹档案馆</strong><small>THE ASTRAL ARCHIVE</small></span>
-        </a>
-        <div class="top-note"><span class="tiny-line"></span> A SANCTUARY FOR EVERY STORY</div>
-        <div class="top-actions">
-          <span class="online"><i></i>档案馆已连接</span>
-          <button id="library-toggle" class="sidebar-toggle" type="button" aria-haspopup="dialog" aria-controls="library-panel" aria-expanded="false" aria-label="打开我的书库"><svg aria-hidden="true"><use href="#i-book"/></svg><span>我的书库</span></button>
-          <button class="music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false" aria-label="打开背景音乐"><span aria-hidden="true">♪</span><span>声景</span></button>
-          <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-controls="library-sidebar" aria-expanded="true" aria-label="收起信息侧栏" title="收起信息侧栏"><svg aria-hidden="true"><use href="#i-sidebar"/></svg><span>收起侧栏</span></button>
-          <button id="fullscreen" class="icon-button" type="button" aria-label="进入全屏" title="全屏"><svg><use href="#i-expand"/></svg></button>
+
+      <!-- Minimal floating HUD: top-left floor badge + top-right compact triggers -->
+      <header class="hud-top">
+        <div class="hud-floor-pill" aria-live="polite">
+          <strong id="hud-floor-code">1F</strong>
+          <div>
+            <span id="hud-floor-name">迎宾中庭</span>
+            <small id="hud-floor-sub">点击画面锁视角 · WASD 漫游 · Tab 菜单</small>
+          </div>
+        </div>
+        <div class="hud-actions">
+          <button id="library-toggle" type="button" aria-haspopup="dialog" aria-controls="library-panel" aria-expanded="false">我的书库 <kbd>Tab</kbd></button>
+          <button id="hud-menu-toggle" type="button" aria-controls="hud-drawer" aria-expanded="false">楼层 · 设置</button>
+          <button class="music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false">♪ 声景</button>
+          <a class="hud-link" href="admin.html">书库管理 ↗</a>
         </div>
       </header>
+
+      <!-- On-demand Tab / Settings floating drawer (hidden by default so 3D view stays 100% immersive) -->
+      <aside id="hud-drawer" class="hud-drawer" aria-label="快捷楼层与环境设置" hidden>
+        <div class="hud-drawer-head">
+          <strong>星穹档案馆 · 空间控制</strong>
+          <button id="hud-drawer-close" type="button" aria-label="关闭菜单">×</button>
+        </div>
+        <div class="hud-drawer-section">
+          <p class="eyebrow">QUICK FLOORS / 快捷抵达</p>
+          <div class="hud-floor-grid">
+            <button type="button" data-teleport="0">1F 迎宾中庭</button>
+            <button type="button" data-teleport="1">2F 环形主书廊</button>
+            <button type="button" data-teleport="2">3F 穹顶观星静读区</button>
+            <button type="button" data-teleport="spawn">回到入口廊道</button>
+          </div>
+        </div>
+        <div class="hud-drawer-section">
+          <p class="eyebrow">ELEVATOR / 全景电梯</p>
+          <div class="hud-floor-grid">
+            <button type="button" data-elev-floor="0">电梯 → 1F</button>
+            <button type="button" data-elev-floor="1">电梯 → 2F</button>
+            <button type="button" data-elev-floor="2">电梯 → 3F</button>
+          </div>
+        </div>
+        <div class="hud-drawer-section">
+          <p class="eyebrow">ENVIRONMENT / 氛围</p>
+          <div class="hud-floor-grid">
+            <button id="lighting" type="button" aria-pressed="false">灯光：星夜</button>
+            <button id="sfx-toggle" type="button" aria-pressed="false">空间音效：开</button>
+            <button id="control" type="button" aria-pressed="false">星核动画：运行中</button>
+            <button id="fullscreen" type="button">切换全屏</button>
+          </div>
+        </div>
+        <p class="hud-help-note">操作提示：点击画面锁鼠标自由环顾（或直接按住左键拖动）；WASD 移动，Shift 轻跑；西侧楼梯 1F↔2F、东侧楼梯 2F↔3F，北侧透明电梯直达三层；站进电梯按 1/2/3 选层；靠近椅子或书架按 E 交互。</p>
+      </aside>
+
+      <!-- Elevator quick HUD shown only when standing inside the panoramic elevator -->
+      <div id="elevator-hud" class="elevator-hud" hidden>
+        <span>全景电梯</span>
+        <button type="button" data-elev-floor="0">1F 中庭</button>
+        <button type="button" data-elev-floor="1">2F 书廊</button>
+        <button type="button" data-elev-floor="2">3F 观星</button>
+      </div>
+
+      <!-- Seated reading HUD shown only when sitting at a desk -->
+      <div id="seat-hud" class="seat-hud" hidden>
+        <span id="seat-hud-label">正在入座静读</span>
+        <button id="seat-open-library" type="button">选一本书来读</button>
+        <button id="seat-stand" type="button">起身 (E / Esc)</button>
+      </div>
+
+      <!-- Mobile touch pad (shown on coarse pointers) -->
+      <div class="touch-walk-pad" aria-label="移动端移动控制">
+        <button type="button" data-touch-move="KeyW">↑</button>
+        <button type="button" data-touch-move="KeyA">←</button>
+        <button type="button" data-touch-move="KeyS">↓</button>
+        <button type="button" data-touch-move="KeyD">→</button>
+      </div>
+
+      <!-- Licensed Piano Soundscape Panel -->
       <section id="music-panel" class="music-panel" aria-labelledby="music-heading" data-state="idle" data-track="0" hidden>
         <header><div><p>ARCHIVE SOUNDSCAPE</p><h2 id="music-heading">钢琴声景</h2></div><button id="music-close" type="button" aria-label="关闭背景音乐面板">×</button></header>
         <strong id="music-title">Meditation Impromptu 01</strong>
@@ -55,78 +110,20 @@
         <p class="music-credit">“Meditation Impromptu” · Kevin MacLeod · <a href="music/RIGHTS.md" target="_blank" rel="noopener">CC BY 4.0 / 权利记录 ↗</a></p>
         <audio id="music-audio" preload="none"></audio>
       </section>
-      <div id="library-sidebar" class="sidebar">
-      <section class="intro" aria-labelledby="title">
-        <p class="eyebrow"><span>EST. 2186</span><b> / </b> DEEP SPACE</p>
-        <h1 id="title">群星会熄灭，<br/>故事<span>不会。</span></h1>
-        <p class="intro-copy">在宇宙的寂静边缘，<br/>走进一座收藏文明回声的图书馆。</p>
-        <button id="enter" class="primary" type="button"><span>走进星核中庭</span><svg><use href="#i-arrow"/></svg></button>
-        <div class="metrics" aria-label="场景模型统计">
-          <div><strong>07</strong><span>层环形书廊</span></div>
-          <div><strong id="book-count">—</strong><span>册三维藏书</span></div>
-          <div><strong>06</strong><span>件文明典藏</span></div>
-        </div>
-      </section>
-      <section class="collection" aria-labelledby="collection-title">
-        <div class="section-heading"><h2 id="collection-title">文明典藏</h2><span>CURATED / 06</span></div>
-        <p class="collection-tip">选择书目，或轻触场景中的悬浮书籍</p>
-        <div id="book-list" class="book-list"></div>
-      </section>
-      </div>
-      <aside class="scene-tools" aria-label="场景设置">
-        <span class="tools-label">ATMOSPHERE</span>
-        <button id="walk" class="tool-button" type="button" aria-pressed="false" title="进入或退出角色漫游"><svg><use href="#i-walk"/></svg><span id="walk-label">漫游</span></button>
-        <button id="lighting" class="tool-button" type="button" aria-pressed="false" title="切换星夜与暖光照明"><svg><use href="#i-light"/></svg><span>星夜</span></button>
-        <button id="control" class="tool-button" type="button" aria-pressed="false" title="暂停或恢复场景动画"><span id="motion-icon" class="pause-icon" aria-hidden="true">Ⅱ</span><span id="motion-label">暂停</span></button>
-        <button id="reset" class="tool-button" type="button" title="返回全馆总览"><svg><use href="#i-reset"/></svg><span>归位</span></button>
-      </aside>
-      <div class="view-caption" aria-live="polite"><span id="view-number">01</span><div><strong id="view-name">全馆总览</strong><small id="view-description">七层回廊，一座文明的记忆宫殿。</small></div></div>
-      <section id="walk-controls" class="walk-controls" aria-label="角色漫游控制" hidden>
-        <div class="walk-copy"><span>EXPLORER / <b id="walk-zone-code">GROUND</b></span><strong>自由漫游 · 6 位访客</strong><small id="walk-status" role="status" aria-live="polite">WASD 或方向键移动，拖动画面环绕。</small></div>
-        <label class="walk-zone" for="walk-zone">光梯<select id="walk-zone"><option value="0">地面中庭</option><option value="1">阅读平台</option><option value="2">书廊 01</option><option value="3">书廊 02</option><option value="4">书廊 03</option><option value="5">书廊 04</option><option value="6">书廊 05</option><option value="7">书廊 06</option><option value="8">书廊 07</option><option value="9">连接桥 A · 04</option><option value="10">连接桥 B · 04</option><option value="11">连接桥 C · 04</option><option value="12">观景环 · 04</option></select></label>
-        <div class="walk-pad" aria-label="触屏移动方向">
-          <button class="walk-forward" type="button" data-walk-control="forward" aria-label="向前移动">↑</button>
-          <button class="walk-left" type="button" data-walk-control="left" aria-label="向左移动">←</button>
-          <button class="walk-back" type="button" data-walk-control="back" aria-label="向后移动">↓</button>
-          <button class="walk-right" type="button" data-walk-control="right" aria-label="向右移动">→</button>
-        </div>
-        <button id="walk-interact" type="button" hidden>E · 查看附近典藏</button>
-        <button id="walk-exit" type="button">退出漫游</button>
-      </section>
-      <footer class="bottom-bar">
-        <div class="interaction-hint"><svg><use href="#i-mouse"/></svg><span>拖拽环绕 <b>·</b> 滚轮缩放</span></div>
-        <nav id="views" class="view-nav" aria-label="探索视角">
-          <button id="view-overview" type="button" data-view="overview" aria-pressed="true"><svg><use href="#i-grid"/></svg><span>全馆总览</span></button>
-          <button id="view-atrium" type="button" data-view="atrium" aria-pressed="false"><svg><use href="#i-orbit"/></svg><span>星核中庭</span></button>
-          <button id="view-gallery" type="button" data-view="gallery" aria-pressed="false"><svg><use href="#i-book"/></svg><span>空中书廊</span></button>
-          <button id="view-zenith" type="button" data-view="zenith" aria-pressed="false"><svg><use href="#i-layers"/></svg><span>穹顶俯瞰</span></button>
-        </nav>
-        <span class="render-note"><i></i> LIVE 3D <b>/</b> FICTIONAL WORLD</span>
-      </footer>
-      <dialog id="book-detail" aria-labelledby="detail-title">
-        <button id="close-detail" type="button" class="icon-button close-detail" aria-label="关闭典藏详情"><svg><use href="#i-close"/></svg></button>
-        <p id="detail-id" class="eyebrow"></p>
-        <div class="artifact-glyph" aria-hidden="true"><svg><use href="#i-book"/></svg><span></span></div>
-        <p id="detail-category" class="detail-category"></p>
-        <h2 id="detail-title"></h2>
-        <p id="detail-english" class="detail-english"></p>
-        <div class="detail-rule"></div>
-        <p id="detail-description"></p>
-        <dl class="detail-meta"><div><dt>归档纪年</dt><dd id="detail-year"></dd></div><div><dt>馆藏状态</dt><dd><i></i> 永久保存</dd></div></dl>
-        <p class="fiction-note">这件藏品与背景故事均为虚构创作。</p>
-        <p id="document-note" class="document-note">暂无可阅读内容</p>
-        <button id="read-book" class="primary" type="button" hidden>开始阅读 PDF</button>
-        <button id="next-book" class="next-book" type="button">下一件典藏 <svg><use href="#i-arrow"/></svg></button>
-      </dialog>
+
+      <!-- Compact, high-reading-area PDF Reader (3D Flip + Clean Study TextLayer) -->
       <section id="reader" aria-labelledby="reader-title" aria-busy="false" data-state="closed" data-mode="3d" hidden>
         <header class="reader-header">
-          <div><p class="eyebrow">READING ROOM / 真实 PDF</p><h2 id="reader-title"></h2><p id="reader-credit"></p></div>
+          <div class="reader-title-wrap">
+            <h2 id="reader-title"></h2>
+            <p id="reader-credit"></p>
+          </div>
           <div class="reader-header-actions">
             <button id="reader-mode-toggle" type="button" aria-pressed="false" title="在 3D 翻页与可选字精读模式间切换">精读选字</button>
             <button id="reader-bookmark" type="button" aria-pressed="false" title="添加或移除当前页书签">☆ 书签</button>
             <button id="reader-drawer-toggle" type="button" aria-controls="reader-drawer" aria-expanded="false" title="目录、书签、笔记与书内搜索">目录 · 笔记</button>
-            <button class="reader-music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false" aria-label="打开背景音乐">♪ 声景</button>
-            <button id="reader-close" type="button">关闭阅读 <span aria-hidden="true">×</span></button>
+            <button class="reader-music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false" aria-label="打开背景音乐">♪</button>
+            <button id="reader-close" type="button">关闭 ×</button>
           </div>
         </header>
         <div id="reader-clean-stage" class="reader-clean-stage" hidden></div>
@@ -154,20 +151,27 @@
         </aside>
         <footer class="reader-footer">
           <div class="reader-controls">
-            <div class="reader-pager"><button id="reader-prev" type="button" aria-label="上一页">←</button><span id="reader-page"></span><button id="reader-next" type="button" aria-label="下一页">→</button><select id="reader-layout" aria-label="阅读版面"><option value="auto">自动</option><option value="single">单页</option><option value="spread">双页</option></select></div>
-            <form id="reader-jump-form" novalidate><label for="reader-jump">页码</label><input id="reader-jump" type="number" min="1" step="1" inputmode="numeric" aria-label="PDF 页码" /><button id="reader-submit" type="submit">前往</button></form>
-            <label class="reader-zoom-control">缩放 <select id="reader-zoom"><option value="1">适合页面</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
+            <div class="reader-pager">
+              <button id="reader-prev" type="button" aria-label="上一页">←</button>
+              <span id="reader-page"></span>
+              <button id="reader-next" type="button" aria-label="下一页">→</button>
+              <select id="reader-layout" aria-label="阅读版面"><option value="auto">自动</option><option value="single">单页</option><option value="spread">双页</option></select>
+            </div>
+            <form id="reader-jump-form" novalidate><input id="reader-jump" type="number" min="1" step="1" inputmode="numeric" aria-label="PDF 页码" /><button id="reader-submit" type="submit">跳页</button></form>
+            <label class="reader-zoom-control"><select id="reader-zoom" aria-label="缩放"><option value="1">适合页面</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
             <button id="reader-retry" type="button" hidden>重试</button>
+            <div class="reader-links"><a id="reader-original" target="_blank" rel="noopener">原文件 ↗</a><a id="reader-source" target="_blank" rel="noopener">来源 ↗</a><a id="reader-rights" target="_blank" rel="noopener">许可 ↗</a></div>
           </div>
-          <div id="reader-pan" hidden><label>水平位置 <input id="reader-pan-x" type="range" min="-100" max="100" value="0" /></label><label>垂直位置 <input id="reader-pan-y" type="range" min="-100" max="100" value="100" /></label></div>
-          <p id="reader-status" role="status" aria-live="polite"></p>
-          <div class="reader-links"><a id="reader-original" target="_blank" rel="noopener" aria-label="打开原始 PDF（新标签页）">原始 PDF ↗</a><a id="reader-source" target="_blank" rel="noopener">来源 ↗</a><a id="reader-rights" target="_blank" rel="noopener">许可/署名 ↗</a><small id="reader-resource" class="sr-only"></small></div>
+          <div id="reader-pan" hidden><label>水平 <input id="reader-pan-x" type="range" min="-100" max="100" value="0" /></label><label>垂直 <input id="reader-pan-y" type="range" min="-100" max="100" value="100" /></label></div>
+          <p id="reader-status" class="sr-only" role="status" aria-live="polite"></p>
+          <small id="reader-resource" class="sr-only"></small>
         </footer>
       </section>
-      <div id="loading" role="status"><span class="loading-orbit"></span><strong>正在唤醒档案馆</strong><small>ASSEMBLING A UNIVERSE OF STORIES</small></div>
+
+      <div id="loading" role="status"><span class="loading-orbit"></span><strong>正在唤醒星穹档案馆</strong><small>BUILDING 3-FLOOR SANCTUARY</small></div>
       <div id="error" role="alert" hidden></div>
       <p id="announcement" class="sr-only" role="status" aria-live="polite"></p>
-      <noscript><p class="no-script">请启用 JavaScript，以探索这个可交互的 3D 图书馆。</p></noscript>
+      <noscript><p class="no-script">请启用 JavaScript，以探索星穹档案馆。</p></noscript>
     </main>
     <script type="module" src="/main.ts"></script>
   </body>
