@@ -77,7 +77,7 @@ export function createCharacters({ scene, artifactPositions }: { scene: THREE.Sc
 
   function body(geometry: THREE.BufferGeometry, material: THREE.Material, perActor: number): Body {
     const mesh = new THREE.InstancedMesh(geometry, material, perActor * actorCount);
-    mesh.name = 'character-bodies'; mesh.frustumCulled = false; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.name = 'character-bodies'; mesh.frustumCulled = false; mesh.castShadow = true; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(mesh); return { mesh, used: 0, playerStart: perActor * npcStarts.length };
   }
   const bodies = {

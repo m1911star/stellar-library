@@ -37,6 +37,8 @@ function start() {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   // ponytail: cap fill-rate rather than adding an adaptive quality system; profile before adding one.
   renderer.setPixelRatio(Math.min(devicePixelRatio, portrait ? 1.4 : 1.65));
   const camera = new THREE.PerspectiveCamera(portrait ? 55 : 43, 1, 0.12, 1400);

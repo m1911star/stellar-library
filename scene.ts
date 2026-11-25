@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeStatic } from './rigs/static-merge';
 import { EXHIBITS, SECTORS, OBSERVATION_RING, exhibitPosition, type SectorId } from './exhibits';
+import { createProceduralMaps } from './procedural-textures';
 
 type Artifact = {
   root: THREE.Group; halo: THREE.Mesh; trimMaterial: THREE.MeshStandardMaterial;
@@ -27,14 +28,16 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   let seed = 2186, time = 0, selected = -1, bookCount = 0, activeSector: SectorId | null = null;
   const random = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
   const between = (a: number, b: number) => a + (b - a) * random();
+  const maps = createProceduralMaps(renderer.capabilities.getMaxAnisotropy());
+  resources.add(maps);
   const standard = (color: THREE.ColorRepresentation, roughness = 0.5, metalness = 0.3) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
-  const metal = standard('#243741', 0.42, 0.65);
+  const metal = new THREE.MeshStandardMaterial({ color: '#243741', roughness: 0.48, metalness: 0.65, bumpMap: maps.brushedMetalBump, bumpScale: 0.035, roughnessMap: maps.brushedMetalRoughness });
   const edge = standard('#566365', 0.35, 0.7);
   const backing = standard('#101e28', 0.8, 0.15);
-  const deck = standard('#172934', 0.52, 0.6);
-  const brass = standard('#b49362', 0.36, 0.72);
+  const deck = new THREE.MeshStandardMaterial({ color: '#ffffff', map: maps.stoneColor, roughness: 0.64, metalness: 0.32, bumpMap: maps.stoneBump, bumpScale: 0.04, roughnessMap: maps.stoneRoughness });
+  const brass = new THREE.MeshStandardMaterial({ color: '#b49362', roughness: 0.36, metalness: 0.74, bumpMap: maps.brassBump, bumpScale: 0.02 });
   const paper = standard('#b3b1a1', 0.9, 0.0);
-  const volumes = standard('#ffffff', 0.64, 0.05);
+  const volumes = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.68, metalness: 0.05, bumpMap: maps.clothBump, bumpScale: 0.015 });
   const peopleMaterial = standard('#a1a6a0', 0.62, 0.15);
   const cyan = new THREE.MeshStandardMaterial({ color: '#a0e5da', emissive: '#66d6d1', emissiveIntensity: 3.3, roughness: 0.35, metalness: 0.1 });
   const amber = new THREE.MeshStandardMaterial({ color: '#eed7a8', emissive: '#efb967', emissiveIntensity: 2.1, roughness: 0.35 });
@@ -114,7 +117,18 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   scene.environment = environment.texture; scene.environmentIntensity = 0.34;
   resources.add(environment); room.dispose(); pmrem.dispose();
   const skyFill = new THREE.HemisphereLight('#94b7d1', '#15252d', 1.2); scene.add(skyFill);
-  const key = new THREE.DirectionalLight('#c5dbed', 2.9); key.position.set(20, 65, 55); scene.add(key);
+  const key = new THREE.DirectionalLight('#c5dbed', 2.9); key.position.set(20, 65, 55);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.camera.near = 10;
+  key.shadow.camera.far = 180;
+  key.shadow.camera.left = -46;
+  key.shadow.camera.right = 46;
+  key.shadow.camera.top = 46;
+  key.shadow.camera.bottom = -46;
+  key.shadow.bias = -0.0005;
+  key.shadow.normalBias = 0.04;
+  scene.add(key);
   const warmFill = new THREE.DirectionalLight('#edbf8f', 1.8); warmFill.position.set(-45, 28, 30); scene.add(warmFill);
   // The point light and emissive star share an owner and world scale; bloom is not illumination.
   const coreLight = new THREE.PointLight('#72d5dc', 1100, 100, 2); coreLight.position.set(0, 23, 0); scene.add(coreLight);
@@ -122,7 +136,9 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
 
   // Monumental plinth, inlaid approach, and actual miniature people provide scale.
   mesh(new THREE.CylinderGeometry(50.8, 51.6, 1.0, 160), metal, scene, 0, -1.4, 0);
-  const floor = mesh(new THREE.CylinderGeometry(49.8, 50.7, 1.0, 160), deck, scene, 0, -0.4, 0); occluders.push(floor);
+  const floor = mesh(new THREE.CylinderGeometry(49.8, 50.7, 1.0, 160), deck, scene, 0, -0.4, 0);
+  floor.receiveShadow = true;
+  occluders.push(floor);
   ring(50.9, -1.15, brightLine); ring(48.8, 0.13); ring(32, 0.13); ring(19.8, 0.13);
   for (let i = 0; i < 96; i++) {
     const a = i / 96 * TAU, r1 = i % 4 === 0 ? 48 : 49;
@@ -230,7 +246,9 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
 
   // The suspended observation ring has three explicitly connected approach bridges.
   // A wider observation deck leaves an inner walking lane around the two upper exhibits.
-  const gallery = mesh(annulus(OBSERVATION_RING.inner, OBSERVATION_RING.outer, 0.38), metal, scene, 0, OBSERVATION_RING.floor - 0.39, 0); occluders.push(gallery);
+  const gallery = mesh(annulus(OBSERVATION_RING.inner, OBSERVATION_RING.outer, 0.38), metal, scene, 0, OBSERVATION_RING.floor - 0.39, 0);
+  gallery.receiveShadow = true;
+  occluders.push(gallery);
   ring(OBSERVATION_RING.inner + 0.04, OBSERVATION_RING.floor + 0.05, brightLine); ring(OBSERVATION_RING.outer - 0.06, OBSERVATION_RING.floor + 0.07, ink);
   for (const a of [-1.55, -0.12, 1.52]) {
     const bridge = new THREE.Group(); bridge.rotation.y = -a;
@@ -251,7 +269,8 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   person(scene, -14.8, STORY * 3 + 0.57, 2.5, 1.2);
 
   // Reading plaza: terminals, chairs and page blocks stay legible from the close view.
-  mesh(new THREE.CylinderGeometry(11.6, 12.1, 0.55, 96), metal, scene, 0, 0.44, 0);
+  const plaza = mesh(new THREE.CylinderGeometry(11.6, 12.1, 0.55, 96), metal, scene, 0, 0.44, 0);
+  plaza.receiveShadow = true;
   ring(11.3, 0.75, brightLine); ring(6.8, 0.75); ring(5.3, 0.76);
   for (let i = 0; i < 8; i++) {
     const a = i / 8 * TAU, group = new THREE.Group(); scene.add(group);
@@ -335,15 +354,15 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   EXHIBITS.forEach((record, i) => {
     const { x, y, z, angle } = exhibitPosition(record);
     const pedestal = new THREE.Group(); pedestal.position.set(x, y + 0.07, z); scene.add(pedestal);
-    mesh(new THREE.CylinderGeometry(1.28, 1.6, 0.33, 40), metal, pedestal, 0, 0.17, 0);
-    mesh(new THREE.CylinderGeometry(0.7, 1.13, 1.65, 8), metal, pedestal, 0, 1.13, 0);
-    mesh(new THREE.CylinderGeometry(1.16, 0.8, 0.17, 40), brass, pedestal, 0, 2.02, 0);
+    const baseCylinder = mesh(new THREE.CylinderGeometry(1.28, 1.6, 0.33, 40), metal, pedestal, 0, 0.17, 0); baseCylinder.castShadow = true; baseCylinder.receiveShadow = true;
+    const shaft = mesh(new THREE.CylinderGeometry(0.7, 1.13, 1.65, 8), metal, pedestal, 0, 1.13, 0); shaft.castShadow = true; shaft.receiveShadow = true;
+    const cap = mesh(new THREE.CylinderGeometry(1.16, 0.8, 0.17, 40), brass, pedestal, 0, 2.02, 0); cap.castShadow = true;
     const trimMaterial = new THREE.MeshStandardMaterial({ color: record.color, emissive: record.color, emissiveIntensity: 2.0, roughness: 0.3 });
     const pad = mesh(new THREE.TorusGeometry(1.03, 0.026, 6, 48), trimMaterial, pedestal, 0, 2.15, 0); pad.rotation.x = Math.PI / 2;
     const root = new THREE.Group(); root.name = record.id; root.position.set(x, y + 3.97, z); root.rotation.y = Math.PI - angle; scene.add(root);
-    const coverMaterial = standard(record.color, 0.34, 0.5);
-    box(root, paper, 0, 0, 0, 1.8, 2.66, 0.42);
-    for (const side of [-1, 1]) box(root, coverMaterial, 0, 0, side * 0.265, 2.04, 2.92, 0.055);
+    const coverMaterial = new THREE.MeshStandardMaterial({ color: record.color, roughness: 0.44, metalness: 0.38, bumpMap: maps.clothBump, bumpScale: 0.025 });
+    const pagesBlock = box(root, paper, 0, 0, 0, 1.8, 2.66, 0.42); pagesBlock.castShadow = true;
+    for (const side of [-1, 1]) { const board = box(root, coverMaterial, 0, 0, side * 0.265, 2.04, 2.92, 0.055); board.castShadow = true; }
     box(root, coverMaterial, -0.97, 0, 0, 0.14, 2.92, 0.53);
     for (const yy of [-1.33, 1.33]) box(root, brass, 0, yy, 0.31, 1.82, 0.038, 0.016);
     for (const xx of [-0.9, 0.9]) box(root, brass, xx, 0, 0.31, 0.038, 2.66, 0.016);
@@ -399,7 +418,7 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
 
   // Hundreds of static trims, rails and inlays become one draw per material. Animated, pickable
   // and selection-toggled parts stay live; artifact roots already merged their own rigid parts.
-  mergeStatic(scene, { occluders, keep: new Set([geodesic, corePoints, dustCloud, ...rings, ...artifacts.flatMap(artifact => [artifact.root, artifact.halo])]) });
+  mergeStatic(scene, { occluders, keep: new Set([floor, gallery, plaza, geodesic, corePoints, dustCloud, ...rings, ...artifacts.flatMap(artifact => [artifact.root, artifact.halo])]) });
 
   function setWarm(warm: boolean) {
     key.color.set(warm ? '#ffe3b6' : '#c5dbed'); key.intensity = warm ? 3.7 : 2.9;
