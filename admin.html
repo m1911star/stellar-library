@@ -46,9 +46,9 @@
             <form id="import-form">
               <fieldset id="import-fieldset">
                 <legend class="sr-only">选择一个或多个 PDF 文件</legend>
-                <label class="file-picker" for="import-files">
-                  <span>选择 PDF 文件</span>
-                  <small>可一次选择多本；每本独立显示进度和错误</small>
+                <label id="drop-zone" class="file-picker" for="import-files">
+                  <span>拖拽 PDF 到此处，或点击选择文件</span>
+                  <small>支持一次拖入多本；每本独立显示进度和错误</small>
                   <input id="import-files" name="files" type="file" accept="application/pdf,.pdf" multiple required />
                 </label>
                 <button id="start-import" class="primary-button" type="submit">开始顺序上传</button>
@@ -81,7 +81,15 @@
               <button id="search-books" type="submit">筛选</button>
             </form>
             <p id="books-feedback" class="feedback" role="status" aria-live="polite"></p>
-            <div id="book-list" class="book-list" aria-label="书目搜索结果"></div>
+            <div id="batch-bar" class="batch-bar" hidden>
+              <span id="batch-count">已选 0 本</span>
+              <input id="batch-collection" type="text" list="collection-options" placeholder="设为集合名称" aria-label="批量设置集合名称" />
+              <button id="batch-apply-collection" type="button">设为集合</button>
+              <button id="batch-publish" type="button">批量上架</button>
+              <button id="batch-unpublish" type="button">批量下架</button>
+              <button id="batch-clear" type="button">取消选择</button>
+            </div>
+            <div id="book-list" class="book-grid" aria-label="书目搜索结果"></div>
             <nav class="pagination" aria-label="书目分页">
               <button id="books-prev" type="button">上一页</button>
               <span id="books-page">第 — 页</span>
@@ -132,6 +140,7 @@
                     <button id="save-book" class="primary-button" type="submit">保存元数据</button>
                     <button id="toggle-published" type="button">上架</button>
                     <a id="preview-book" class="button-link" href="./" target="_blank" rel="noopener">预览草稿</a>
+                    <button id="delete-book" class="danger-button" type="button">删除书籍</button>
                   </div>
                 </fieldset>
               </form>

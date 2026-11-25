@@ -352,3 +352,34 @@ test('reading progress, bookmarks, and in-book text search persist across reques
     assert.ok(search.matches.some(match => match.snippet.includes('看书')));
   });
 });
+
+test('batch updates and book deletion clean up orphan objects and derived files', async () => {
+  await isolated(async (app, dir) => {
+    const first = await upload(app, 'first.pdf', sample);
+    const second = await upload(app, 'second.pdf', single);
+    assert.equal(first.status, 'ready');
+    assert.equal(second.status, 'ready');
+    const firstBook = await json<LibraryBook>(app, `/api/books/${first.bookId}`);
+    const secondBook = await json<LibraryBook>(app, `/api/books/${second.bookId}`);
+
+    const batch = await json<{ updated: number }>(app, '/api/books/batch', 'POST', {
+      ids: [firstBook.id, secondBook.id],
+      collection: '科幻经典',
+      published: true,
+    });
+    assert.equal(batch.updated, 2);
+    const listed = await json<BookPage>(app, '/api/books?published=true&collection=%E7%A7%91%E5%B9%BB%E7%BB%8F%E5%85%B8');
+    assert.equal(listed.total, 2);
+
+    const deleted = await fetch(`${app.base}/api/books/${firstBook.id}`, {
+      method: 'DELETE',
+      headers: { 'X-Library-Token': app.token },
+    });
+    assert.equal(deleted.status, 204);
+    assert.equal((await fetch(`${app.base}/api/books/${firstBook.id}`)).status, 404);
+    await assert.rejects(() => stat(join(dir, 'objects', firstBook.sha256)));
+    await assert.rejects(() => stat(join(dir, 'derived', firstBook.sha256)));
+    const remainingObject = await stat(join(dir, 'objects', secondBook.sha256, 'original.pdf'));
+    assert.equal(remainingObject.isFile(), true);
+  });
+});

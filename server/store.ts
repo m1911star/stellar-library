@@ -536,6 +536,47 @@ export class LibraryStore {
     return Number(result.changes) > 0;
   }
 
+  deleteBook(bookId: string): { deleted: boolean; orphanSha256: string[] } {
+    return this.#transaction(() => {
+      const existing = this.#prepare('SELECT id FROM books WHERE id = ?').get(bookId) as SqlRow | undefined;
+      if (existing === undefined) return { deleted: false, orphanSha256: [] };
+      const hashes = (this.#prepare('SELECT DISTINCT sha256 FROM versions WHERE book_id = ?').all(bookId) as SqlRow[])
+        .map(row => text(row, 'sha256'));
+      this.#prepare('UPDATE imports SET book_id = NULL WHERE book_id = ?').run(bookId);
+      this.#prepare('UPDATE imports SET duplicate_book_id = NULL WHERE duplicate_book_id = ?').run(bookId);
+      this.#prepare('DELETE FROM books WHERE id = ?').run(bookId);
+      const orphanSha256: string[] = [];
+      for (const hash of hashes) {
+        const remaining = this.#prepare('SELECT COUNT(*) AS total FROM versions WHERE sha256 = ?').get(hash) as SqlRow;
+        if (number(remaining, 'total') === 0) orphanSha256.push(hash);
+      }
+      return { deleted: true, orphanSha256 };
+    });
+  }
+
+  batchUpdateBooks(ids: string[], patch: { collection?: string; published?: boolean }): number {
+    return this.#transaction(() => {
+      const now = new Date().toISOString();
+      let updated = 0;
+      for (const id of ids) {
+        const sets: string[] = ['updated_at = ?'];
+        const params: Array<string | number> = [now];
+        if (patch.collection !== undefined) {
+          sets.push('collection = ?');
+          params.push(patch.collection);
+        }
+        if (patch.published !== undefined) {
+          sets.push('published = ?');
+          params.push(patch.published ? 1 : 0);
+        }
+        params.push(id);
+        const result = this.#prepare(`UPDATE books SET ${sets.join(', ')} WHERE id = ?`).run(...params);
+        updated += Number(result.changes);
+      }
+      return updated;
+    });
+  }
+
   close(): void {
     if (this.#closed) return;
     this.#closed = true;

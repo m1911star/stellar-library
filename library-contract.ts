@@ -102,3 +102,12 @@ export type BookSearchResult = {
   matches: BookSearchMatch[];
   textAvailable: boolean;
 };
+
+export type BatchBookUpdate = {
+  ids: string[];
+  collection?: string;
+  published?: boolean;
+};
+export type BatchBookResult = {
+  updated: number;
+};

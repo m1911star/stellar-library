@@ -17,6 +17,7 @@ const dom = {
   retryConnection: element<HTMLButtonElement>('retry-connection'),
   importForm: element<HTMLFormElement>('import-form'),
   importFieldset: element<HTMLFieldSetElement>('import-fieldset'),
+  dropZone: element<HTMLLabelElement>('drop-zone'),
   importFiles: element<HTMLInputElement>('import-files'),
   importFeedback: element<HTMLElement>('import-feedback'),
   importBatchList: element<HTMLOListElement>('import-batch-list'),
@@ -27,6 +28,13 @@ const dom = {
   searchBooks: element<HTMLButtonElement>('search-books'),
   booksFeedback: element<HTMLElement>('books-feedback'),
   booksTotal: element<HTMLElement>('books-total'),
+  batchBar: element<HTMLElement>('batch-bar'),
+  batchCount: element<HTMLElement>('batch-count'),
+  batchCollection: element<HTMLInputElement>('batch-collection'),
+  batchApplyCollection: element<HTMLButtonElement>('batch-apply-collection'),
+  batchPublish: element<HTMLButtonElement>('batch-publish'),
+  batchUnpublish: element<HTMLButtonElement>('batch-unpublish'),
+  batchClear: element<HTMLButtonElement>('batch-clear'),
   bookList: element<HTMLElement>('book-list'),
   booksPrev: element<HTMLButtonElement>('books-prev'),
   booksNext: element<HTMLButtonElement>('books-next'),
@@ -46,6 +54,7 @@ const dom = {
   editSourceUrl: element<HTMLInputElement>('edit-source-url'),
   editLicense: element<HTMLInputElement>('edit-license'),
   togglePublished: element<HTMLButtonElement>('toggle-published'),
+  deleteBook: element<HTMLButtonElement>('delete-book'),
   previewBook: element<HTMLAnchorElement>('preview-book'),
   editorFeedback: element<HTMLElement>('editor-feedback'),
   detailFilename: element<HTMLElement>('detail-filename'),
@@ -87,6 +96,7 @@ let importsRefreshQueued = false;
 let pollTimer: number | undefined;
 const pendingJobs = new Map<string, ImportJob>();
 const pendingBookRefreshIds = new Set<string>();
+const checkedBookIds = new Set<string>();
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '发生未知错误。';
@@ -174,6 +184,17 @@ function renderCollections(collections: string[]): void {
   }
 }
 
+function syncBatchBar(): void {
+  dom.batchBar.hidden = checkedBookIds.size === 0;
+  dom.batchCount.textContent = `已选 ${checkedBookIds.size} 本`;
+  const disabled = !connected || editorBusy || checkedBookIds.size === 0;
+  dom.batchCollection.disabled = disabled;
+  dom.batchApplyCollection.disabled = disabled;
+  dom.batchPublish.disabled = disabled;
+  dom.batchUnpublish.disabled = disabled;
+  dom.batchClear.disabled = disabled;
+}
+
 function renderBookList(page: BookPage): void {
   clearChildren(dom.bookList);
   dom.booksTotal.textContent = `${page.total} 本`;
@@ -187,30 +208,63 @@ function renderBookList(page: BookPage): void {
     empty.className = 'empty-list';
     empty.textContent = '没有符合筛选条件的书。';
     dom.bookList.append(empty);
+    syncBatchBar();
     return;
   }
 
   for (const book of page.items) {
+    const card = document.createElement('article');
+    card.className = 'book-card';
+    card.dataset.bookId = book.id;
+    card.setAttribute('aria-current', String(selectedBook?.id === book.id));
+
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.className = 'book-card-check';
+    checkbox.checked = checkedBookIds.has(book.id);
+    checkbox.setAttribute('aria-label', `选择《${book.title || book.filename}》`);
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) checkedBookIds.add(book.id);
+      else checkedBookIds.delete(book.id);
+      syncBatchBar();
+    });
+
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'book-row';
-    button.dataset.bookId = book.id;
-    button.setAttribute('aria-current', String(selectedBook?.id === book.id));
+    button.className = 'book-card-button';
     button.disabled = editorBusy;
 
+    const cover = document.createElement('img');
+    cover.className = 'book-card-cover';
+    cover.src = book.coverUrl;
+    cover.alt = '';
+    cover.loading = 'lazy';
+    cover.width = 210;
+    cover.height = 280;
+
+    const meta = document.createElement('div');
+    meta.className = 'book-card-meta';
+    const head = document.createElement('div');
+    head.className = 'book-card-head';
     const title = document.createElement('strong');
     title.textContent = book.title || book.filename;
     const status = document.createElement('span');
     status.className = 'book-status';
     status.textContent = book.published ? '已上架' : '草稿';
+    head.append(title, status);
+
     const details = document.createElement('small');
-    details.textContent = [book.author, book.collection, book.filename].filter(Boolean).join(' · ');
-    button.append(title, status, details);
+    details.textContent = [book.author || '未填作者', book.collection, `${book.pageCount} 页`].filter(Boolean).join(' · ');
+    meta.append(head, details);
+    button.append(cover, meta);
     button.addEventListener('click', () => {
       if (!editorBusy) void selectBook(book.id);
     });
-    dom.bookList.append(button);
+
+    card.append(checkbox, button);
+    dom.bookList.append(card);
   }
+  syncBatchBar();
 }
 
 async function loadBooks(): Promise<void> {
@@ -264,8 +318,8 @@ function fillEditor(book: LibraryBook): void {
   dom.editDescription.value = book.description;
   dom.editSourceUrl.value = book.sourceUrl;
   dom.editLicense.value = book.license;
-  dom.bookList.querySelectorAll<HTMLButtonElement>('.book-row').forEach(button => {
-    button.setAttribute('aria-current', String(button.dataset.bookId === book.id));
+  dom.bookList.querySelectorAll<HTMLElement>('.book-card').forEach(card => {
+    card.setAttribute('aria-current', String(card.dataset.bookId === book.id));
   });
   updateInteractiveState();
 }
@@ -666,6 +720,87 @@ dom.editorForm.addEventListener('submit', event => {
   void saveMetadata();
 });
 dom.togglePublished.addEventListener('click', () => void togglePublished());
+dom.deleteBook.addEventListener('click', async () => {
+  if (!connected || !selectedBook || editorBusy) return;
+  const target = selectedBook;
+  if (!window.confirm(`确定彻底删除《${target.title}》及其本地版本文件吗？此操作无法撤销。`)) return;
+  editorBusy = true;
+  updateInteractiveState();
+  setFeedback(dom.editorFeedback, '正在删除书籍…');
+  try {
+    await client.deleteBook(target.id);
+    checkedBookIds.delete(target.id);
+    selectedBook = null;
+    editorDirty = false;
+    dom.editorContent.hidden = true;
+    dom.editorEmpty.hidden = false;
+    dom.editorState.textContent = '未选择';
+    setFeedback(dom.booksFeedback, `已删除《${target.title}》。`, 'success');
+    await loadBooks();
+  } catch (error) {
+    setFeedback(dom.editorFeedback, errorMessage(error), 'error');
+  } finally {
+    editorBusy = false;
+    updateInteractiveState();
+    syncBatchBar();
+  }
+});
+async function applyBatch(patch: { collection?: string; published?: boolean }): Promise<void> {
+  const ids = [...checkedBookIds];
+  if (!connected || editorBusy || ids.length === 0) return;
+  editorBusy = true;
+  updateInteractiveState();
+  syncBatchBar();
+  setFeedback(dom.booksFeedback, `正在批量更新 ${ids.length} 本书…`);
+  try {
+    const result = await client.batchUpdateBooks({ ids, ...patch });
+    checkedBookIds.clear();
+    if (selectedBook && ids.includes(selectedBook.id)) {
+      selectedBook = await client.book(selectedBook.id);
+      fillEditor(selectedBook);
+    }
+    await loadBooks();
+    setFeedback(dom.booksFeedback, `已批量更新 ${result.updated} 本书。`, 'success');
+  } catch (error) {
+    setFeedback(dom.booksFeedback, errorMessage(error), 'error');
+  } finally {
+    editorBusy = false;
+    updateInteractiveState();
+    syncBatchBar();
+  }
+}
+dom.batchApplyCollection.addEventListener('click', () => {
+  void applyBatch({ collection: dom.batchCollection.value.trim() });
+});
+dom.batchPublish.addEventListener('click', () => { void applyBatch({ published: true }); });
+dom.batchUnpublish.addEventListener('click', () => { void applyBatch({ published: false }); });
+dom.batchClear.addEventListener('click', () => {
+  checkedBookIds.clear();
+  dom.bookList.querySelectorAll<HTMLInputElement>('.book-card-check').forEach(box => { box.checked = false; });
+  syncBatchBar();
+});
+for (const eventName of ['dragenter', 'dragover']) {
+  dom.dropZone.addEventListener(eventName, event => {
+    event.preventDefault();
+    if (!connected || batchUploading) return;
+    dom.dropZone.dataset.dragover = 'true';
+  });
+}
+for (const eventName of ['dragleave', 'drop']) {
+  dom.dropZone.addEventListener(eventName, event => {
+    event.preventDefault();
+    delete dom.dropZone.dataset.dragover;
+  });
+}
+dom.dropZone.addEventListener('drop', event => {
+  if (!connected || batchUploading) return;
+  const dropped = Array.from(event.dataTransfer?.files ?? []).filter(file => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
+  if (dropped.length === 0) {
+    setFeedback(dom.importFeedback, '请拖入 PDF 文件。', 'error');
+    return;
+  }
+  void uploadBatch(dropped);
+});
 dom.importForm.addEventListener('submit', event => {
   event.preventDefault();
   const files = Array.from(dom.importFiles.files ?? []);

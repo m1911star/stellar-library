@@ -308,6 +308,11 @@ export async function createLibraryServer(options: {
       sendJson(response, 200, library.listBooks(bookQuery(url)));
       return;
     }
+    if (url.pathname === '/api/books/batch') {
+      if (method !== 'POST') return sendMethodNotAllowed(response, ['POST']);
+      sendJson(response, 200, library.batchUpdateBooks(await readJson(request)));
+      return;
+    }
     if (url.pathname === '/api/imports') {
       if (method === 'GET') {
         const page = positiveInteger(url.searchParams.get('page'), 1);
@@ -326,7 +331,11 @@ export async function createLibraryServer(options: {
     if (bookMatch !== null) {
       if (method === 'GET') sendJson(response, 200, library.getBook(bookMatch[1]));
       else if (method === 'PATCH') sendJson(response, 200, library.updateBook(bookMatch[1], await readJson(request)));
-      else sendMethodNotAllowed(response, ['GET', 'PATCH']);
+      else if (method === 'DELETE') {
+        await library.deleteBook(bookMatch[1]);
+        response.writeHead(204, { 'Cache-Control': 'no-store' });
+        response.end();
+      } else sendMethodNotAllowed(response, ['GET', 'PATCH', 'DELETE']);
       return;
     }
     const fileMatch = /^\/api\/books\/([^/]+)\/file$/u.exec(url.pathname);

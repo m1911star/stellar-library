@@ -1,4 +1,4 @@
-import type { Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
+import type { BatchBookResult, BatchBookUpdate, Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
 
 const SERVICE_HINT = '本地书库服务未连接。请运行 npm run dev，或 npm run build 后运行 npm start。';
 
@@ -49,6 +49,18 @@ export class LibraryClient {
 
   book(id: string) { return this.request<LibraryBook>(`books/${encodeURIComponent(id)}`); }
   updateBook(id: string, patch: BookUpdate) { return this.request<LibraryBook>(`books/${encodeURIComponent(id)}`, 'PATCH', patch); }
+  async deleteBook(id: string): Promise<void> {
+    this.session ??= await this.info();
+    const response = await fetch(`/api/books/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'X-Library-Token': this.session.token },
+      cache: 'no-store',
+    });
+    if (!response.ok) throw new Error(`删除书籍失败（${response.status}）。`);
+  }
+  batchUpdateBooks(update: BatchBookUpdate) {
+    return this.request<BatchBookResult>('books/batch', 'POST', update);
+  }
   readingState(id: string) { return this.request<ReadingState>(`books/${encodeURIComponent(id)}/reading`); }
   saveReadingState(id: string, state: ReadingStateUpdate) { return this.request<ReadingState>(`books/${encodeURIComponent(id)}/reading`, 'PUT', state); }
   bookmarks(id: string) { return this.request<Bookmark[]>(`books/${encodeURIComponent(id)}/bookmarks`); }

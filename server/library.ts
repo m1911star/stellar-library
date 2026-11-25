@@ -9,6 +9,7 @@ import {
   readdir,
   readFile,
   rename,
+  rm,
   stat,
   unlink,
   writeFile,
@@ -16,6 +17,8 @@ import {
 import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
+  BatchBookResult,
+  BatchBookUpdate,
   Bookmark,
   BookPage,
   BookQuery,
@@ -301,6 +304,45 @@ export class LocalLibrary {
     const updated = this.#store.updateBook(id, metadata, published);
     if (updated === undefined) throw new LibraryError(404, 'Book not found');
     return updated;
+  }
+
+  async deleteBook(id: string): Promise<void> {
+    const { deleted, orphanSha256 } = this.#store.deleteBook(id);
+    if (!deleted) throw new LibraryError(404, 'Book not found');
+    for (const hash of orphanSha256) {
+      await Promise.all([
+        rm(join(this.#objectsDirectory, hash), { recursive: true, force: true }).catch(() => undefined),
+        rm(join(this.#derivedDirectory, hash), { recursive: true, force: true }).catch(() => undefined),
+      ]);
+    }
+  }
+
+  batchUpdateBooks(body: BatchBookUpdate | unknown): BatchBookResult {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      throw new LibraryError(400, 'Batch update body must be a JSON object');
+    }
+    const candidate = body as Record<string, unknown>;
+    if (!Array.isArray(candidate.ids) || candidate.ids.length === 0 || candidate.ids.length > 200) {
+      throw new LibraryError(400, 'ids must be a non-empty array of up to 200 book IDs');
+    }
+    const ids = [...new Set(candidate.ids.filter((item): item is string => typeof item === 'string' && item.length > 0))];
+    if (ids.length === 0) throw new LibraryError(400, 'ids must contain valid book IDs');
+    const patch: { collection?: string; published?: boolean } = {};
+    if (candidate.collection !== undefined) {
+      if (typeof candidate.collection !== 'string') throw new LibraryError(400, 'collection must be a string');
+      if (candidate.collection.includes('\0')) throw new LibraryError(400, 'collection contains an invalid character');
+      const trimmed = candidate.collection.trim();
+      if (trimmed.length > METADATA_LIMITS.collection) throw new LibraryError(400, 'collection exceeds the length limit');
+      patch.collection = trimmed;
+    }
+    if (candidate.published !== undefined) {
+      if (typeof candidate.published !== 'boolean') throw new LibraryError(400, 'published must be a boolean');
+      patch.published = candidate.published;
+    }
+    if (patch.collection === undefined && patch.published === undefined) {
+      throw new LibraryError(400, 'At least one of collection or published must be provided');
+    }
+    return { updated: this.#store.batchUpdateBooks(ids, patch) };
   }
 
   getReadingState(bookId: string): ReadingState {
