@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeStatic } from './rigs/static-merge';
 import { EXHIBITS, SECTORS, OBSERVATION_RING, exhibitPosition, type SectorId } from './exhibits';
 import { createProceduralMaps } from './procedural-textures';
+import { createAssetPipeline } from './assets-loader';
 
 type Artifact = {
   root: THREE.Group; halo: THREE.Mesh; trimMaterial: THREE.MeshStandardMaterial;
@@ -111,11 +112,35 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
     }
   }
 
-  // A dim, generated environment gives metal an edge response without external assets.
+  // Start with a synchronous RoomEnvironment fallback, then upgrade seamlessly to local HDR IBL.
+  const assets = createAssetPipeline(renderer);
+  resources.add(assets);
   const pmrem = new THREE.PMREMGenerator(renderer), room = new RoomEnvironment();
-  const environment = pmrem.fromScene(room, 0.04);
-  scene.environment = environment.texture; scene.environmentIntensity = 0.34;
-  resources.add(environment); room.dispose(); pmrem.dispose();
+  const fallbackEnvironment = pmrem.fromScene(room, 0.04);
+  scene.environment = fallbackEnvironment.texture; scene.environmentIntensity = 0.42;
+  resources.add(fallbackEnvironment); room.dispose(); pmrem.dispose();
+  let envWarm = false;
+  let nightEnvTexture: THREE.Texture | null = null;
+  let warmEnvTexture: THREE.Texture | null = null;
+  let onEnvironmentReady: (() => void) | null = null;
+  void assets.loadEnvironment('assets/env/stellar-night.hdr').then(loaded => {
+    if (!loaded) return;
+    nightEnvTexture = loaded.texture;
+    if (!envWarm) {
+      scene.environment = nightEnvTexture;
+      scene.environmentIntensity = 0.62;
+      onEnvironmentReady?.();
+    }
+  });
+  void assets.loadEnvironment('assets/env/stellar-warm.hdr').then(loaded => {
+    if (!loaded) return;
+    warmEnvTexture = loaded.texture;
+    if (envWarm) {
+      scene.environment = warmEnvTexture;
+      scene.environmentIntensity = 0.68;
+      onEnvironmentReady?.();
+    }
+  });
   const skyFill = new THREE.HemisphereLight('#94b7d1', '#15252d', 1.2); scene.add(skyFill);
   const key = new THREE.DirectionalLight('#c5dbed', 2.9); key.position.set(20, 65, 55);
   key.castShadow = true;
@@ -421,6 +446,10 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
   mergeStatic(scene, { occluders, keep: new Set([floor, gallery, plaza, geodesic, corePoints, dustCloud, ...rings, ...artifacts.flatMap(artifact => [artifact.root, artifact.halo])]) });
 
   function setWarm(warm: boolean) {
+    envWarm = warm;
+    const preferredEnv = warm ? warmEnvTexture : nightEnvTexture;
+    scene.environment = preferredEnv ?? fallbackEnvironment.texture;
+    scene.environmentIntensity = preferredEnv ? (warm ? 0.68 : 0.62) : 0.42;
     key.color.set(warm ? '#ffe3b6' : '#c5dbed'); key.intensity = warm ? 3.7 : 2.9;
     skyFill.color.set(warm ? '#d3c8b8' : '#94b7d1'); skyFill.intensity = warm ? 1.45 : 1.2;
     warmFill.intensity = warm ? 2.7 : 1.8;
@@ -513,5 +542,10 @@ export function createScene({ renderer }: { renderer: THREE.WebGLRenderer }) {
     });
     for (const resource of resources) resource.dispose();
   }
-  return { scene, update, dispose, setWarm, select, selectSector, setArtifactCover, artifacts, pickables, occluders, stats: { books: bookCount, levels: LEVELS, artifacts: EXHIBITS.length } };
+  return {
+    scene, update, dispose, setWarm, select, selectSector, setArtifactCover,
+    setOnEnvironmentReady(callback: () => void) { onEnvironmentReady = callback; },
+    assets, artifacts, pickables, occluders,
+    stats: { books: bookCount, levels: LEVELS, artifacts: EXHIBITS.length },
+  };
 }

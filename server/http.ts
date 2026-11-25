@@ -15,6 +15,9 @@ import { LibraryError, LocalLibrary, MAX_UPLOAD_BYTES } from './library.ts';
 const JSON_BODY_LIMIT = 64 * 1024;
 const MIME_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.hdr': 'application/octet-stream',
   '.html': 'text/html; charset=utf-8',
   '.ico': 'image/x-icon',
   '.jpeg': 'image/jpeg',

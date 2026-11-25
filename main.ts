@@ -54,6 +54,7 @@ function start() {
   let libraryLoading: Promise<ReturnType<typeof installLibraryPanel>> | null = null;
   let libraryControls = true;
   const invalidate = () => loop?.invalidate();
+  world.setOnEnvironmentReady(invalidate);
   const rig = createCameraRig({ camera, canvas, views: VIEWS, invalidate,
     limits: { minPolarDeg: 8, maxPolarDeg: 112, minDist: 4, maxDist: 290 } });
   rig.controls.rotateSpeed = 0.56; rig.controls.zoomSpeed = 0.73;
