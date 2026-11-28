@@ -1,6 +1,6 @@
 import { TextLayer, type PDFDocumentProxy } from 'pdfjs-dist';
 import type { Annotation, AnnotationColor, HighlightRect } from './library-contract';
-
+import type { PdfiumTextEngine } from './pdfium-text-engine';
 export type SelectionDraft = {
   page: number;
   rects: HighlightRect[];
@@ -290,10 +290,31 @@ export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation 
  * 3D Mode projected TextLayer overlay: aligns official PDF.js v6 TextLayer & highlights
  * directly onto stationary 3D book leaves while letting empty margins pass through to 3D drag-turn.
  */
-export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation }: {
+export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation, getPdfium, onForwardPointerDown }: {
   onCreateAnnotation: (draft: SelectionDraft, color: AnnotationColor, note: string) => Promise<void>;
+  getPdfium: () => PdfiumTextEngine | null;
+  onForwardPointerDown?: (event: PointerEvent) => void;
 }) {
+  let activePdfiumDraft: SelectionDraft | null = null;
+  let activeSelectionLayer: HTMLElement | null = null;
+  let pdfiumDrag: {
+    pointerId: number;
+    pageNumber: number;
+    wrapper: HTMLElement;
+    selLayer: HTMLElement;
+    anchorIndex: number;
+    lastIndex: number;
+  } | null = null;
+
+  function clearPdfiumSelection() {
+    if (activeSelectionLayer) activeSelectionLayer.replaceChildren();
+    activeSelectionLayer = null;
+    activePdfiumDraft = null;
+    pdfiumDrag = null;
+  }
+
   const popover = createSelectionPopover(container, (draft, action) => {
+    clearPdfiumSelection();
     if (action === 'copy') return;
     if (action === 'note') {
       const note = window.prompt('添加批注笔记（可留空）：', '') ?? '';
@@ -316,22 +337,161 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
     }
   }
 
+  function paintPdfiumSelection(selLayer: HTMLElement, rects: HighlightRect[]) {
+    selLayer.replaceChildren();
+    for (const rect of rects) {
+      const box = document.createElement('div');
+      box.className = 'pdfium-selection-rect';
+      box.style.left = `${rect.x * 100}%`;
+      box.style.top = `${rect.y * 100}%`;
+      box.style.width = `${rect.w * 100}%`;
+      box.style.height = `${rect.h * 100}%`;
+      selLayer.append(box);
+    }
+  }
+
+  function buildDraftFromPdfium(pageNumber: number, wrapper: HTMLElement, quote: string, rects: HighlightRect[]): SelectionDraft {
+    const pageBox = wrapper.getBoundingClientRect();
+    const containerBox = container.getBoundingClientRect();
+    let minX = 1, minY = 1, maxY = 0;
+    for (const r of rects) {
+      if (r.x < minX) minX = r.x;
+      if (r.y < minY) minY = r.y;
+      if (r.y + r.h > maxY) maxY = r.y + r.h;
+    }
+    const leftPx = pageBox.left + minX * pageBox.width - containerBox.left;
+    const topPx = pageBox.top + minY * pageBox.height - containerBox.top - 48;
+    const bottomPx = pageBox.top + maxY * pageBox.height - containerBox.top + 8;
+    const anchorY = topPx >= 12 ? topPx : Math.min(containerBox.height - 52, bottomPx);
+    return {
+      page: pageNumber,
+      rects,
+      quote,
+      anchorX: Math.max(12, Math.min(containerBox.width - 256, leftPx)),
+      anchorY: Math.max(10, anchorY),
+    };
+  }
+
+  const handleCopy = (event: ClipboardEvent) => {
+    if (!activePdfiumDraft) return;
+    event.preventDefault();
+    event.clipboardData?.setData('text/plain', activePdfiumDraft.quote);
+  };
+  document.addEventListener('copy', handleCopy);
+
   const handleMouseUp = () => {
+    if (pdfiumDrag) return;
     const draft = extractSelectionDraft(container, container, 'data-overlay-page');
-    if (!draft) { popover.hide(); return; }
+    if (!draft) {
+      if (!activePdfiumDraft) popover.hide();
+      return;
+    }
     popover.show(draft);
   };
   document.addEventListener('mouseup', handleMouseUp);
   document.addEventListener('touchend', handleMouseUp);
 
+  function attachPdfiumHandlers(pageNumber: number, wrapper: HTMLElement, selLayer: HTMLElement, hitLayer: HTMLElement) {
+    const toNorm = (event: PointerEvent | MouseEvent) => {
+      const box = wrapper.getBoundingClientRect();
+      return {
+        nx: (event.clientX - box.left) / Math.max(1, box.width),
+        ny: (event.clientY - box.top) / Math.max(1, box.height),
+      };
+    };
+
+    hitLayer.addEventListener('pointermove', event => {
+      const engine = getPdfium();
+      if (!engine) return;
+      const { nx, ny } = toNorm(event);
+      if (pdfiumDrag && pdfiumDrag.pointerId === event.pointerId && pdfiumDrag.pageNumber === pageNumber) {
+        const idx = engine.charIndexAt(pageNumber, nx, ny, 24);
+        if (idx >= 0 && idx !== pdfiumDrag.lastIndex) {
+          pdfiumDrag.lastIndex = idx;
+          const sel = engine.getSelection(pageNumber, pdfiumDrag.anchorIndex, idx);
+          if (sel) {
+            paintPdfiumSelection(selLayer, sel.rects);
+            activeSelectionLayer = selLayer;
+            activePdfiumDraft = buildDraftFromPdfium(pageNumber, wrapper, sel.quote, sel.rects);
+          }
+        }
+        return;
+      }
+      const hitIdx = engine.charIndexAt(pageNumber, nx, ny, 10);
+      hitLayer.dataset.overText = hitIdx >= 0 ? 'true' : 'false';
+    });
+
+    hitLayer.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      const engine = getPdfium();
+      if (!engine) return;
+      const { nx, ny } = toNorm(event);
+      const idx = engine.charIndexAt(pageNumber, nx, ny, 10);
+      if (idx < 0) {
+        // Clicked empty margin: clear selection and forward gesture to 3D drag-turn!
+        clearPdfiumSelection();
+        popover.hide();
+        onForwardPointerDown?.(event);
+        return;
+      }
+      event.stopPropagation();
+      event.preventDefault();
+      clearPdfiumSelection();
+      popover.hide();
+      hitLayer.setPointerCapture(event.pointerId);
+      pdfiumDrag = { pointerId: event.pointerId, pageNumber, wrapper, selLayer, anchorIndex: idx, lastIndex: idx };
+      const sel = engine.getSelection(pageNumber, idx, idx);
+      if (sel) {
+        paintPdfiumSelection(selLayer, sel.rects);
+        activeSelectionLayer = selLayer;
+        activePdfiumDraft = buildDraftFromPdfium(pageNumber, wrapper, sel.quote, sel.rects);
+      }
+    });
+
+    const finishDrag = (event: PointerEvent) => {
+      if (!pdfiumDrag || pdfiumDrag.pointerId !== event.pointerId) return;
+      if (hitLayer.hasPointerCapture(event.pointerId)) hitLayer.releasePointerCapture(event.pointerId);
+      const moved = pdfiumDrag.anchorIndex !== pdfiumDrag.lastIndex;
+      pdfiumDrag = null;
+      if (moved && activePdfiumDraft) {
+        popover.show(activePdfiumDraft);
+      } else {
+        clearPdfiumSelection();
+        popover.hide();
+      }
+    };
+    hitLayer.addEventListener('pointerup', finishDrag);
+    hitLayer.addEventListener('pointercancel', finishDrag);
+
+    hitLayer.addEventListener('dblclick', event => {
+      const engine = getPdfium();
+      if (!engine) return;
+      const { nx, ny } = toNorm(event);
+      const idx = engine.charIndexAt(pageNumber, nx, ny, 12);
+      if (idx < 0) return;
+      const range = engine.wordRangeAt(pageNumber, idx);
+      if (!range) return;
+      const sel = engine.getSelection(pageNumber, range[0], range[1]);
+      if (!sel) return;
+      clearPdfiumSelection();
+      paintPdfiumSelection(selLayer, sel.rects);
+      activeSelectionLayer = selLayer;
+      activePdfiumDraft = buildDraftFromPdfium(pageNumber, wrapper, sel.quote, sel.rects);
+      popover.show(activePdfiumDraft);
+    });
+  }
+
   async function sync(pdf: PDFDocumentProxy, projected: ProjectedPageRect[]) {
-    const signature = projected
+    const pdfium = getPdfium();
+    const engineTag = pdfium ? 'pdfium' : 'pdfjs';
+    const signature = `${engineTag}|` + projected
       .map(p => `${p.pageNumber}:${Math.round(p.left)},${Math.round(p.top)},${Math.round(p.width)}x${Math.round(p.height)}`)
       .join('|');
     if (signature === lastSignature) return;
     lastSignature = signature;
 
     const token = ++renderGeneration;
+    clearPdfiumSelection();
     popover.hide();
     for (const wrapper of pageWrappers.values()) wrapper.remove();
     pageWrappers.clear();
@@ -339,28 +499,42 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
 
     for (const rect of projected) {
       if (rect.width < 40 || rect.height < 40) continue;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'overlay-pdf-page';
+      wrapper.dataset.overlayPage = String(rect.pageNumber);
+      wrapper.dataset.engine = engineTag;
+      wrapper.style.left = `${rect.left}px`;
+      wrapper.style.top = `${rect.top}px`;
+      wrapper.style.width = `${rect.width}px`;
+      wrapper.style.height = `${rect.height}px`;
+
+      const highlightLayer = document.createElement('div');
+      highlightLayer.className = 'overlay-highlight-layer';
+      paintHighlights(highlightLayer, rect.pageNumber, currentAnnotations);
+
+      if (pdfium) {
+        const selLayer = document.createElement('div');
+        selLayer.className = 'pdfium-selection-layer';
+        const hitLayer = document.createElement('div');
+        hitLayer.className = 'pdfium-hit-layer';
+        attachPdfiumHandlers(rect.pageNumber, wrapper, selLayer, hitLayer);
+        wrapper.append(highlightLayer, selLayer, hitLayer);
+        container.append(wrapper);
+        pageWrappers.set(rect.pageNumber, wrapper);
+        continue;
+      }
+
+      // Automatic fallback to PDF.js v6 TextLayer while PDFium WASM is loading or unavailable
       const page = await pdf.getPage(rect.pageNumber);
       if (token !== renderGeneration) { page.cleanup(); return; }
       const baseViewport = page.getViewport({ scale: 1 });
       const cssScale = Math.min(rect.width / baseViewport.width, rect.height / baseViewport.height);
       const viewport = page.getViewport({ scale: cssScale });
-
-      const wrapper = document.createElement('div');
-      wrapper.className = 'overlay-pdf-page';
-      wrapper.dataset.overlayPage = String(rect.pageNumber);
-      wrapper.style.left = `${rect.left}px`;
-      wrapper.style.top = `${rect.top}px`;
-      wrapper.style.width = `${rect.width}px`;
-      wrapper.style.height = `${rect.height}px`;
       wrapper.style.setProperty('--scale-factor', String(cssScale));
       wrapper.style.setProperty('--total-scale-factor', String(cssScale));
 
-      const highlightLayer = document.createElement('div');
-      highlightLayer.className = 'overlay-highlight-layer';
-
       const textLayerDiv = document.createElement('div');
       textLayerDiv.className = 'textLayer';
-      // Stop pointerdown on actual text spans so 3D canvas drag-turn does not hijack text selection
       textLayerDiv.addEventListener('pointerdown', event => {
         if ((event.target as Element | null)?.matches('span, br')) {
           event.stopPropagation();
@@ -370,7 +544,6 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
       wrapper.append(highlightLayer, textLayerDiv);
       container.append(wrapper);
       pageWrappers.set(rect.pageNumber, wrapper);
-      paintHighlights(highlightLayer, rect.pageNumber, currentAnnotations);
 
       try {
         const textContent = await page.getTextContent();
@@ -390,6 +563,7 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
   function clear() {
     ++renderGeneration;
     lastSignature = '';
+    clearPdfiumSelection();
     popover.hide();
     for (const wrapper of pageWrappers.values()) wrapper.remove();
     pageWrappers.clear();
@@ -401,6 +575,7 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
     clear,
     dispose() {
       clear();
+      document.removeEventListener('copy', handleCopy);
       document.removeEventListener('mouseup', handleMouseUp);
       document.removeEventListener('touchend', handleMouseUp);
       popover.popover.remove();

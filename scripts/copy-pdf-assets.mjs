@@ -10,3 +10,5 @@ for (const directory of ['cmaps', 'standard_fonts', 'wasm']) {
   cpSync(new URL(directory, source), new URL(directory, destination), { recursive: true });
 }
 copyFileSync(new URL('LICENSE', source), new URL('LICENSE', destination));
+const pdfiumWasm = new URL('../node_modules/@embedpdf/pdfium/dist/pdfium.wasm', import.meta.url);
+copyFileSync(pdfiumWasm, new URL('pdfium.wasm', destination));

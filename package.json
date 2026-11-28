@@ -15,6 +15,7 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
     "@napi-rs/canvas": "1.0.1",
     "pdfjs-dist": "6.3.289",
     "postprocessing": "6.39.4",

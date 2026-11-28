@@ -586,6 +586,28 @@ html[data-reading][data-reader-chrome="hidden"] .reader-drawer { top: 52px; bott
 .overlay-pdf-page .textLayer :is(span, br) { pointer-events: auto; }
 .overlay-pdf-page .textLayer span[role="img"] { pointer-events: none; }
 .reader-3d-overlay .clean-selection-bar { pointer-events: auto; }
+.pdfium-hit-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: auto;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pdfium-hit-layer[data-over-text="true"] { cursor: text; }
+.pdfium-selection-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.pdfium-selection-rect {
+  position: absolute;
+  border-radius: 2px;
+  background: rgba(86, 218, 212, 0.36);
+  mix-blend-mode: multiply;
+}
 .clean-selection-bar {
   position: absolute;
   z-index: 12;

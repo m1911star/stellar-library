@@ -4,6 +4,7 @@ import { PdfPages, spreadPages, adjacentPage, pdfErrorMessage, type Layout, type
 import { LibraryClient } from './library-client';
 import type { Annotation, AnnotationColor, Bookmark, ReadingLayout } from './library-contract';
 import { create3DTextOverlay, createCleanPdfView, type ProjectedPageRect, type SelectionDraft } from './reader-text-layer';
+import { PdfiumTextEngine } from './pdfium-text-engine';
 
 export type ReadingDocument = {
   bookId?: string;
@@ -57,6 +58,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   let viewMode: '3d' | 'clean' = '3d';
   let chromeHidden = false;
   let persistTimer: number | undefined;
+  let pdfiumEngine: PdfiumTextEngine | null = null;
+  let pdfiumReady = false;
   let searchGeneration = 0;
 
   async function handleCreateAnnotation(draft: SelectionDraft, color: AnnotationColor, note: string) {
@@ -97,7 +100,11 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   }
 
   const cleanView = createCleanPdfView(cleanStage, { onCreateAnnotation: handleCreateAnnotation });
-  const overlay3dView = create3DTextOverlay(overlay3dStage, { onCreateAnnotation: handleCreateAnnotation });
+  const overlay3dView = create3DTextOverlay(overlay3dStage, {
+    onCreateAnnotation: handleCreateAnnotation,
+    getPdfium: () => (pdfiumReady ? pdfiumEngine : null),
+    onForwardPointerDown: event => pointerDown(event),
+  });
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#08131b');
   const book = new THREE.Group(); scene.add(book);
   const geometry = new THREE.PlaneGeometry(1, 1), boxGeometry = new THREE.BoxGeometry(1, 1, 1);
@@ -813,6 +820,9 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     pointers.clear(); travel = null; entranceWanted = false;
     active = false; ++generation; clearTurn();
     renderer.domElement.style.opacity = '1';
+    pdfiumEngine?.dispose();
+    pdfiumEngine = null;
+    pdfiumReady = false;
     const owner = pages; pages = null;
     shown = []; for (const leaf of leaves) { leaf.root.visible = false; leaf.ink.material.map = null; }
     if (owner) {
@@ -876,6 +886,16 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
           if (pages === owner) syncStats(owner);
         });
         pages = owner;
+        const engine = new PdfiumTextEngine(documentUrl(documentSource.file));
+        pdfiumEngine = engine;
+        pdfiumReady = false;
+        void engine.ready.then(ok => {
+          if (ok && active && pdfiumEngine === engine) {
+            pdfiumReady = true;
+            panel.dataset.selectionEngine = 'pdfium';
+            sync3DOverlay();
+          }
+        });
         const pdf = await owner.ready;
         const firstAspect = await owner.firstAspect();
         if (!active || request !== generation || pages !== owner) return;
