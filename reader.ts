@@ -3,7 +3,7 @@ import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PdfPages, spreadPages, adjacentPage, pdfErrorMessage, type Layout, type OutlineEntry, type PageTexture } from './pdf-pages';
 import { LibraryClient } from './library-client';
 import type { Annotation, AnnotationColor, Bookmark, ReadingLayout } from './library-contract';
-import { createCleanPdfView, type SelectionDraft } from './reader-text-layer';
+import { create3DTextOverlay, createCleanPdfView, type ProjectedPageRect, type SelectionDraft } from './reader-text-layer';
 
 export type ReadingDocument = {
   bookId?: string;
@@ -41,6 +41,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   const edgePrev = element<HTMLButtonElement>('reader-edge-prev');
   const edgeNext = element<HTMLButtonElement>('reader-edge-next');
   const progressFill = element('reader-progress-fill');
+  const overlay3dStage = element('reader-3d-overlay');
   const cleanStage = element('reader-clean-stage');
   const bookmarkButton = element<HTMLButtonElement>('reader-bookmark');
   const outlineContainer = element('reader-tab-outline');
@@ -58,46 +59,47 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   let persistTimer: number | undefined;
   let searchGeneration = 0;
 
-  const cleanView = createCleanPdfView(cleanStage, {
-    async onCreateAnnotation(draft: SelectionDraft, color: AnnotationColor, note: string) {
-      if (!active || !source) return;
-      if (source.bookId) {
-        try {
-          const created = await libraryClient.addAnnotation(source.bookId, {
-            page: draft.page,
-            rects: draft.rects,
-            quote: draft.quote,
-            note,
-            color,
-          });
-          annotations = [...annotations, created].sort((a, b) => a.page - b.page);
-          renderAnnotations();
-          status.textContent = '已保存高亮批注。';
-        } catch {
-          status.textContent = '保存批注失败，请检查本机服务连接。';
-        }
-        return;
+  async function handleCreateAnnotation(draft: SelectionDraft, color: AnnotationColor, note: string) {
+    if (!active || !source) return;
+    if (source.bookId) {
+      try {
+        const created = await libraryClient.addAnnotation(source.bookId, {
+          page: draft.page,
+          rects: draft.rects,
+          quote: draft.quote,
+          note,
+          color,
+        });
+        annotations = [...annotations, created].sort((a, b) => a.page - b.page);
+        renderAnnotations();
+        status.textContent = '已保存高亮批注。';
+      } catch {
+        status.textContent = '保存批注失败，请检查本机服务连接。';
       }
-      const now = new Date().toISOString();
-      const created: Annotation = {
-        id: `${Date.now()}-${draft.page}`,
-        bookId: source.file,
-        page: draft.page,
-        rects: draft.rects,
-        quote: draft.quote,
-        note,
-        color,
-        createdAt: now,
-        updatedAt: now,
-      };
-      annotations = [...annotations, created].sort((a, b) => a.page - b.page);
-      try { localStorage.setItem(storageKey('annotations'), JSON.stringify(annotations)); } catch {}
-      renderAnnotations();
-      status.textContent = '已保存高亮批注。';
-    },
-  });
+      return;
+    }
+    const now = new Date().toISOString();
+    const created: Annotation = {
+      id: `${Date.now()}-${draft.page}`,
+      bookId: source.file,
+      page: draft.page,
+      rects: draft.rects,
+      quote: draft.quote,
+      note,
+      color,
+      createdAt: now,
+      updatedAt: now,
+    };
+    annotations = [...annotations, created].sort((a, b) => a.page - b.page);
+    try { localStorage.setItem(storageKey('annotations'), JSON.stringify(annotations)); } catch {}
+    renderAnnotations();
+    status.textContent = '已保存高亮批注。';
+  }
+
+  const cleanView = createCleanPdfView(cleanStage, { onCreateAnnotation: handleCreateAnnotation });
+  const overlay3dView = create3DTextOverlay(overlay3dStage, { onCreateAnnotation: handleCreateAnnotation });
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#08131b');
-  const book = new THREE.Group(); book.rotation.x = -0.035; scene.add(book);
+  const book = new THREE.Group(); scene.add(book);
   const geometry = new THREE.PlaneGeometry(1, 1), boxGeometry = new THREE.BoxGeometry(1, 1, 1);
   const clothMaterial = new THREE.MeshBasicMaterial({ color: '#17353e', toneMapped: false });
   const edgeMaterial = new THREE.MeshBasicMaterial({ color: '#d8d3c1', toneMapped: false });
@@ -180,12 +182,13 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   }
 
   function renderAnnotations() {
+    overlay3dView.setAnnotations(annotations);
     cleanView.setAnnotations(annotations);
     notesContainer.replaceChildren();
     if (!annotations.length) {
       const empty = document.createElement('p');
       empty.className = 'reader-drawer-hint';
-      empty.textContent = '暂无划线笔记。点击顶部“精读选字”后，拖拽文字即可高亮或记录笔记。';
+      empty.textContent = '暂无划线笔记。直接在书页上拖拽选中文字即可复制、高亮或记录笔记。';
       notesContainer.append(empty);
       return;
     }
@@ -245,6 +248,45 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
       }
     }).catch(() => {});
   }
+  const projBL = new THREE.Vector3();
+  const projTR = new THREE.Vector3();
+  function sync3DOverlay() {
+    if (!active || viewMode !== '3d' || !pages || total < 1 || travel || motion || panel.dataset.state !== 'ready') {
+      overlay3dStage.hidden = true;
+      overlay3dView.clear();
+      return;
+    }
+    const canvasRect = renderer.domElement.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    if (!canvasRect.width || !canvasRect.height) return;
+    scene.updateMatrixWorld(true);
+    camera.updateMatrixWorld(true);
+    const projected: ProjectedPageRect[] = [];
+    for (const [index, leaf] of leaves.entries()) {
+      const data = shown[index];
+      if (!leaf.root.visible || !leaf.ink.visible || !data) continue;
+      projBL.set(-0.5, -0.5, 0).applyMatrix4(leaf.ink.matrixWorld).project(camera);
+      projTR.set(0.5, 0.5, 0).applyMatrix4(leaf.ink.matrixWorld).project(camera);
+      const x1 = (projBL.x * 0.5 + 0.5) * canvasRect.width + (canvasRect.left - panelRect.left);
+      const y1 = (-projTR.y * 0.5 + 0.5) * canvasRect.height + (canvasRect.top - panelRect.top);
+      const x2 = (projTR.x * 0.5 + 0.5) * canvasRect.width + (canvasRect.left - panelRect.left);
+      const y2 = (-projBL.y * 0.5 + 0.5) * canvasRect.height + (canvasRect.top - panelRect.top);
+      projected.push({
+        pageNumber: data.number,
+        left: Math.min(x1, x2),
+        top: Math.min(y1, y2),
+        width: Math.abs(x2 - x1),
+        height: Math.abs(y2 - y1),
+      });
+    }
+    overlay3dStage.hidden = false;
+    const owner = pages;
+    void owner.ready.then(pdf => {
+      if (active && viewMode === '3d' && pages === owner && !travel && !motion && panel.dataset.state === 'ready') {
+        return overlay3dView.sync(pdf, projected);
+      }
+    }).catch(() => {});
+  }
 
   function setViewMode(mode: '3d' | 'clean') {
     viewMode = mode;
@@ -254,6 +296,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     miniMode.setAttribute('aria-pressed', String(mode === 'clean'));
     miniMode.textContent = mode === 'clean' ? '3D' : '精读';
     if (mode === 'clean') {
+      overlay3dStage.hidden = true;
+      overlay3dView.clear();
       element('reader-pan').hidden = true;
       syncCleanStage();
       if (panel.dataset.state === 'ready') status.textContent = '精读模式 · 可直接拖拽选中文字复制、高亮或写批注。';
@@ -261,7 +305,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
       cleanView.clear();
       cleanStage.hidden = true;
       element('reader-pan').hidden = zoom === 1;
-      if (panel.dataset.state === 'ready') status.textContent = readingHint();
+      if (panel.dataset.state === 'ready') { status.textContent = readingHint(); sync3DOverlay(); }
       invalidate();
     }
   }
@@ -461,6 +505,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     element<HTMLButtonElement>('reader-prev').disabled = !ready || adjacentPage(anchor, total, layout, -1) === anchor;
     element<HTMLButtonElement>('reader-next').disabled = !ready || adjacentPage(anchor, total, layout, 1) === anchor;
     element('reader-retry').hidden = value !== 'error';
+    if (!ready) { overlay3dStage.hidden = true; overlay3dView.clear(); }
+    else sync3DOverlay();
     invalidate();
   }
 
@@ -485,6 +531,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     spine.position.set(layout === 'spread' ? 0 : -width / 2 - 0.04, 0, -0.12);
     spine.scale.set(0.13, PAGE_HEIGHT + 0.18, 0.26);
     book.position.y = -0.18 * folded;
+    book.rotation.x = travel ? -0.035 * folded : 0;
     if (travel) renderer.domElement.style.opacity = String(travel.out ? travel.fromOpacity * (1 - travelFraction()) : 0.3 + 0.7 * travelFraction());
   }
 
@@ -501,6 +548,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     const x = Number(element<HTMLInputElement>('reader-pan-x').value) / 100 * Math.max(0, (width - widthInView) / 2);
     const y = Number(element<HTMLInputElement>('reader-pan-y').value) / 100 * Math.max(0, (PAGE_HEIGHT - heightInView) / 2);
     camera.position.set(x, y, distance); camera.lookAt(x, y, 0); camera.updateProjectionMatrix(); invalidate();
+    sync3DOverlay();
   }
 
   function paint(display = shown) {
@@ -755,6 +803,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     setDrawerOpen(false);
     cleanView.clear();
     cleanStage.hidden = true;
+    overlay3dView.clear();
+    overlay3dStage.hidden = true;
     viewMode = '3d';
     panel.dataset.mode = '3d';
     modeToggle.setAttribute('aria-pressed', 'false');
@@ -1058,7 +1108,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   });
   return { open, close, resize, keydown, update, scene, get active() { return active; },
     dispose() {
-      close(); cleanView.dispose(); toolObserver.disconnect();
+      close(); cleanView.dispose(); overlay3dView.dispose(); toolObserver.disconnect();
       for (const [name, handler] of Object.entries(inputEvents)) renderer.domElement.removeEventListener(name, handler as EventListener);
       renderer.domElement.removeEventListener('wheel', onWheel);
       removeEventListener('blur', blur); document.removeEventListener('visibilitychange', visibility);
