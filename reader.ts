@@ -28,6 +28,19 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   const drawer = element('reader-drawer');
   const drawerToggle = element<HTMLButtonElement>('reader-drawer-toggle');
   const modeToggle = element<HTMLButtonElement>('reader-mode-toggle');
+  const chromeToggle = element<HTMLButtonElement>('reader-chrome-toggle');
+  const fullscreenToggle = element<HTMLButtonElement>('reader-fullscreen-toggle');
+  const miniBar = element('reader-mini-bar');
+  const miniPage = element('reader-mini-page');
+  const miniBookmark = element<HTMLButtonElement>('reader-mini-bookmark');
+  const miniMode = element<HTMLButtonElement>('reader-mini-mode');
+  const miniDrawer = element<HTMLButtonElement>('reader-mini-drawer');
+  const miniFullscreen = element<HTMLButtonElement>('reader-mini-fullscreen');
+  const miniClose = element<HTMLButtonElement>('reader-mini-close');
+  const chromeRestore = element<HTMLButtonElement>('reader-chrome-restore');
+  const edgePrev = element<HTMLButtonElement>('reader-edge-prev');
+  const edgeNext = element<HTMLButtonElement>('reader-edge-next');
+  const progressFill = element('reader-progress-fill');
   const cleanStage = element('reader-clean-stage');
   const bookmarkButton = element<HTMLButtonElement>('reader-bookmark');
   const outlineContainer = element('reader-tab-outline');
@@ -41,6 +54,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   let annotations: Annotation[] = [];
   let outlineItems: OutlineEntry[] = [];
   let viewMode: '3d' | 'clean' = '3d';
+  let chromeHidden = false;
   let persistTimer: number | undefined;
   let searchGeneration = 0;
 
@@ -237,6 +251,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     panel.dataset.mode = mode;
     modeToggle.setAttribute('aria-pressed', String(mode === 'clean'));
     modeToggle.textContent = mode === 'clean' ? '返回 3D 翻页' : '精读选字';
+    miniMode.setAttribute('aria-pressed', String(mode === 'clean'));
+    miniMode.textContent = mode === 'clean' ? '3D' : '精读';
     if (mode === 'clean') {
       element('reader-pan').hidden = true;
       syncCleanStage();
@@ -259,6 +275,25 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     const activeBookmark = bookmarks.find(item => item.page === anchor);
     bookmarkButton.setAttribute('aria-pressed', String(!!activeBookmark));
     bookmarkButton.textContent = activeBookmark ? '★ 已加书签' : '☆ 书签';
+    miniBookmark.setAttribute('aria-pressed', String(!!activeBookmark));
+    miniBookmark.textContent = activeBookmark ? '★' : '☆';
+  }
+
+  function syncFullscreenButtons() {
+    const isFs = Boolean(document.fullscreenElement);
+    fullscreenToggle.setAttribute('aria-pressed', String(isFs));
+    fullscreenToggle.textContent = isFs ? '退出全屏' : '全屏';
+    miniFullscreen.setAttribute('aria-pressed', String(isFs));
+    miniFullscreen.textContent = isFs ? '退全屏' : '全屏';
+  }
+
+  async function toggleFullscreen() {
+    if (!document.fullscreenEnabled) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {}
+    syncFullscreenButtons();
   }
 
   function renderOutline() {
@@ -553,7 +588,11 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     panel.dataset.pageAspects = JSON.stringify(shown.map(page => page?.aspect ?? null));
     panel.dataset.resolutions = JSON.stringify(shown.map(page => page ? [page.width, page.height] : null));
     const numbers = shown.map(page => page?.number).filter((number): number is number => number !== undefined);
-    element('reader-page').textContent = `PDF ${numbers.join('–')} / ${total} 页`;
+    const rangeText = numbers.join('–');
+    element('reader-page').textContent = `PDF ${rangeText} / ${total} 页`;
+    miniPage.textContent = `${rangeText} / ${total}`;
+    const pct = total > 0 ? Math.min(100, Math.max(0, (Math.max(...numbers, anchor) / total) * 100)) : 0;
+    progressFill.style.width = `${pct.toFixed(1)}%`;
     element<HTMLInputElement>('reader-jump').value = String(anchor);
     element<HTMLInputElement>('reader-jump').removeAttribute('aria-invalid');
     updateBookmarkButton();
@@ -655,9 +694,36 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   let viewportSize = '';
   function measureTools() {
     if (!active) return;
+    if (chromeHidden) {
+      document.documentElement.style.setProperty('--reader-top', '4px');
+      document.documentElement.style.setProperty('--reader-bottom', '4px');
+      return;
+    }
     for (const [selector, property] of [['.reader-header', '--reader-top'], ['.reader-footer', '--reader-bottom']]) {
       const height = `${Math.ceil(panel.querySelector(selector)!.getBoundingClientRect().height) + 2}px`;
       if (document.documentElement.style.getPropertyValue(property) !== height) document.documentElement.style.setProperty(property, height);
+    }
+  }
+  function setChromeHidden(hidden: boolean) {
+    chromeHidden = hidden;
+    panel.dataset.chrome = hidden ? 'hidden' : 'shown';
+    if (hidden) document.documentElement.dataset.readerChrome = 'hidden';
+    else delete document.documentElement.dataset.readerChrome;
+    chromeToggle.setAttribute('aria-pressed', String(hidden));
+    chromeToggle.textContent = hidden ? '显示菜单' : '沉浸模式';
+    miniBar.hidden = !hidden;
+    edgePrev.hidden = !hidden;
+    edgeNext.hidden = !hidden;
+    if (active) {
+      if (hidden) {
+        document.documentElement.style.setProperty('--reader-top', '4px');
+        document.documentElement.style.setProperty('--reader-bottom', '4px');
+        renderer.domElement.focus({ preventScroll: true });
+      } else {
+        measureTools();
+      }
+      requestAnimationFrame(() => resize());
+      status.textContent = hidden ? '已进入沉浸模式：左右边缘按钮、方向键、滚轮或空格均可翻页，按 H 恢复菜单。' : '已显示上下菜单栏。';
     }
   }
   function resize() {
@@ -707,6 +773,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     }
     panel.hidden = true; panel.dataset.state = 'closed'; panel.setAttribute('aria-busy', 'false');
     delete document.documentElement.dataset.reading;
+    setChromeHidden(false);
     if (snapshot) {
       camera.position.copy(snapshot.position); controls.target.copy(snapshot.target);
       controls.enabled = snapshot.enabled; controls.update();
@@ -896,25 +963,68 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   }
   const blur = () => { pointers.clear(); cancelGesture(true); };
   const visibility = () => { if (document.hidden) blur(); };
+  let lastWheelTurn = 0;
+  function onWheel(event: WheelEvent) {
+    if (!active || viewMode !== '3d' || zoom > 1 || panel.dataset.state !== 'ready') return;
+    if (Math.abs(event.deltaY) < 18 && Math.abs(event.deltaX) < 18) return;
+    const now = performance.now();
+    if (now - lastWheelTurn < 280) return;
+    const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+    lastWheelTurn = now;
+    event.preventDefault();
+    turn(delta > 0 ? 1 : -1);
+  }
   const inputEvents = { pointerdown: pointerDown, pointermove: pointerMove, pointerup: pointerUp, pointercancel: pointerCancel, lostpointercapture: pointerCancel };
   for (const [name, handler] of Object.entries(inputEvents)) renderer.domElement.addEventListener(name, handler as EventListener);
+  renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
   addEventListener('blur', blur); document.addEventListener('visibilitychange', visibility);
+  document.addEventListener('fullscreenchange', syncFullscreenButtons);
   const toolObserver = new ResizeObserver(measureTools);
   toolObserver.observe(panel.querySelector('.reader-header')!); toolObserver.observe(panel.querySelector('.reader-footer')!);
 
   function keydown(event: KeyboardEvent) {
     if (!active) return;
-    if (event.key === 'Escape') { event.preventDefault(); requestClose(); return; }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (chromeHidden) { setChromeHidden(false); return; }
+      requestClose();
+      return;
+    }
     const target = event.target;
     if (target instanceof HTMLElement && (target.matches('input,select,textarea') || target.isContentEditable)) return;
-    if (target !== renderer.domElement && !(target instanceof Node && panel.contains(target))) return;
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); turn(event.key === 'ArrowLeft' ? -1 : 1); }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'ArrowLeft' || event.key === 'PageUp' || event.key === 'k' || event.key === 'K') {
+      event.preventDefault(); turn(-1); return;
+    }
+    if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === 'j' || event.key === 'J') {
+      event.preventDefault(); turn(1); return;
+    }
+    if (event.code === 'Space' && !(target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement)) {
+      event.preventDefault(); turn(event.shiftKey ? -1 : 1); return;
+    }
+    if (event.key === 'Home') { event.preventDefault(); if (panel.dataset.state === 'ready' && total > 0) void show(1); return; }
+    if (event.key === 'End') { event.preventDefault(); if (panel.dataset.state === 'ready' && total > 0) void show(total); return; }
+    if (event.key === 'h' || event.key === 'H') { event.preventDefault(); setChromeHidden(!chromeHidden); return; }
+    if (event.key === 'f' || event.key === 'F') { event.preventDefault(); void toggleFullscreen(); return; }
+    if (event.key === 'b' || event.key === 'B') { event.preventDefault(); void toggleBookmark(); return; }
+    if (event.key === 'm' || event.key === 'M') { event.preventDefault(); setViewMode(viewMode === '3d' ? 'clean' : '3d'); return; }
   }
   element('reader-close').addEventListener('click', requestClose);
+  miniClose.addEventListener('click', requestClose);
   modeToggle.addEventListener('click', () => setViewMode(viewMode === '3d' ? 'clean' : '3d'));
+  miniMode.addEventListener('click', () => setViewMode(viewMode === '3d' ? 'clean' : '3d'));
+  chromeToggle.addEventListener('click', () => setChromeHidden(!chromeHidden));
+  chromeRestore.addEventListener('click', () => setChromeHidden(false));
+  fullscreenToggle.addEventListener('click', () => { void toggleFullscreen(); });
+  miniFullscreen.addEventListener('click', () => { void toggleFullscreen(); });
   drawerToggle.addEventListener('click', () => setDrawerOpen(Boolean(drawer.hidden)));
+  miniDrawer.addEventListener('click', () => setDrawerOpen(Boolean(drawer.hidden)));
   element('reader-drawer-close').addEventListener('click', () => setDrawerOpen(false));
   bookmarkButton.addEventListener('click', () => { void toggleBookmark(); });
+  miniBookmark.addEventListener('click', () => { void toggleBookmark(); });
+  edgePrev.addEventListener('click', () => turn(-1));
+  edgeNext.addEventListener('click', () => turn(1));
+  syncFullscreenButtons();
   for (const tabButton of drawer.querySelectorAll<HTMLButtonElement>('[data-reader-tab]')) {
     tabButton.addEventListener('click', () => setDrawerTab(tabButton.dataset.readerTab as 'outline' | 'bookmarks' | 'notes' | 'search'));
   }
@@ -950,7 +1060,9 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     dispose() {
       close(); cleanView.dispose(); toolObserver.disconnect();
       for (const [name, handler] of Object.entries(inputEvents)) renderer.domElement.removeEventListener(name, handler as EventListener);
+      renderer.domElement.removeEventListener('wheel', onWheel);
       removeEventListener('blur', blur); document.removeEventListener('visibilitychange', visibility);
+      document.removeEventListener('fullscreenchange', syncFullscreenButtons);
       geometry.dispose(); boxGeometry.dispose(); paperMaterial.dispose(); clothMaterial.dispose(); edgeMaterial.dispose(); foilMaterial.dispose(); cutMaterial.dispose();
       for (const leaf of leaves) { leaf.ink.material.dispose(); leaf.jacket.material.dispose(); leaf.foil.geometry.dispose(); leaf.cuts.geometry.dispose(); }
       for (const surface of flipSurfaces) { surface.mesh.geometry.dispose(); surface.mesh.material.dispose(); }

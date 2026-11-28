@@ -120,12 +120,26 @@
           </div>
           <div class="reader-header-actions">
             <button id="reader-mode-toggle" type="button" aria-pressed="false" title="在 3D 翻页与可选字精读模式间切换">精读选字</button>
+            <button id="reader-chrome-toggle" type="button" aria-pressed="false" title="进入沉浸模式，隐藏上下菜单栏（快捷键 H）">沉浸模式</button>
+            <button id="reader-fullscreen-toggle" type="button" aria-pressed="false" title="切换全屏阅读（快捷键 F）">全屏</button>
             <button id="reader-bookmark" type="button" aria-pressed="false" title="添加或移除当前页书签">☆ 书签</button>
             <button id="reader-drawer-toggle" type="button" aria-controls="reader-drawer" aria-expanded="false" title="目录、书签、笔记与书内搜索">目录 · 笔记</button>
             <button class="reader-music-toggle" type="button" data-music-toggle aria-controls="music-panel" aria-expanded="false" aria-label="打开背景音乐">♪</button>
             <button id="reader-close" type="button">关闭 ×</button>
           </div>
         </header>
+        <div id="reader-progress-track" class="reader-progress-track" aria-hidden="true"><span id="reader-progress-fill"></span></div>
+        <button id="reader-edge-prev" class="reader-edge-nav reader-edge-prev" type="button" aria-label="上一页" title="上一页（← / PageUp）" hidden>‹</button>
+        <button id="reader-edge-next" class="reader-edge-nav reader-edge-next" type="button" aria-label="下一页" title="下一页（→ / PageDown / Space）" hidden>›</button>
+        <div id="reader-mini-bar" class="reader-mini-bar" role="toolbar" aria-label="沉浸模式快捷控制" hidden>
+          <span id="reader-mini-page" class="reader-mini-page"></span>
+          <button id="reader-mini-bookmark" type="button" aria-pressed="false" title="添加或移除当前页书签（快捷键 B）">☆</button>
+          <button id="reader-mini-mode" type="button" aria-pressed="false" title="切换精读选字 / 3D 翻页">精读</button>
+          <button id="reader-mini-drawer" type="button" title="目录、书签与笔记">目录</button>
+          <button id="reader-mini-fullscreen" type="button" aria-pressed="false" title="全屏（快捷键 F）">全屏</button>
+          <button id="reader-chrome-restore" type="button" title="显示上下菜单栏（快捷键 H）">显示菜单</button>
+          <button id="reader-mini-close" type="button" title="退出阅读（Esc）">×</button>
+        </div>
         <div id="reader-clean-stage" class="reader-clean-stage" hidden></div>
         <aside id="reader-drawer" class="reader-drawer" aria-label="目录、书签、笔记与搜索" hidden>
           <header class="reader-drawer-head">
