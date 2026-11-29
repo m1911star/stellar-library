@@ -5,7 +5,7 @@ import { supportedPageDimensions } from './pdf-limits';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 const assets = `${import.meta.env.BASE_URL}pdfjs/`;
-export const PDF_BUDGET = { pages: 6, bytes: 48 * 1024 * 1024, pagePixels: 2 * 1024 * 1024 };
+export const PDF_BUDGET = { pages: 6, bytes: 48 * 1024 * 1024, pagePixels: 4 * 1024 * 1024 };
 export type Layout = 'single' | 'spread';
 export type OutlineEntry = { title: string; page: number; level: number };
 export type PageTexture = {

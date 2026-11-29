@@ -144,6 +144,9 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   let travel: { elapsed: number; out: boolean; fromDistance: number; freezeFold: boolean; fromClosed: number; fromOpacity: number } | null = null;
   let entranceWanted = false, cover: ReadingCover | null = null, drag: Gesture | null = null;
   const pointers = new Set<number>();
+  const touchPoints = new Map<number, { x: number; y: number }>();
+  let pinch: { startDist: number; startZoom: number } | null = null;
+  let zoomCommitTimer: number | undefined;
   let active = false, generation = 0, anchor = 1, total = 0, zoom = 1, aspect = 1;
   let layout: Layout = 'spread';
   let pages: PdfPages | null = null, source: ReadingDocument | null = null;
@@ -161,6 +164,28 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     const canvas = renderer.domElement;
     const fit = Math.min(canvas.clientHeight / PAGE_HEIGHT, canvas.clientWidth / (PAGE_HEIGHT * aspect * (mode === 'spread' ? 2 : 1))) / 1.10;
     return Math.max(512, Math.ceil(PAGE_HEIGHT * aspect * fit * zoom * Math.min(devicePixelRatio, 2) / 256) * 256);
+  }
+  function applyZoom(nextZoom: number, immediate = false) {
+    const clamped = Math.round(THREE.MathUtils.clamp(nextZoom, 1, 3) * 100) / 100;
+    if (Math.abs(clamped - zoom) < 0.01 && !immediate) return;
+    zoom = clamped;
+    element('reader-pan').hidden = viewMode === 'clean' || zoom <= 1.01;
+    if (zoom <= 1.01) {
+      element<HTMLInputElement>('reader-pan-x').value = '0';
+      element<HTMLInputElement>('reader-pan-y').value = '100';
+    }
+    const select = element<HTMLSelectElement>('reader-zoom');
+    const nearest = [1, 1.5, 2, 2.5, 3].reduce((best, val) => (Math.abs(val - zoom) < Math.abs(best - zoom) ? val : best), 1);
+    if ([...select.options].some(o => Number(o.value) === nearest)) select.value = String(nearest);
+    if (viewMode === '3d') frame();
+    clearTimeout(zoomCommitTimer);
+    const commitSharp = () => {
+      if (!active || !pages || !total || panel.dataset.state !== 'ready') return;
+      if (viewMode === 'clean') syncCleanStage();
+      else if (requestedWidth(layout) > rasterWidth || zoom === 1) void show(anchor);
+    };
+    if (immediate) commitSharp();
+    else zoomCommitTimer = window.setTimeout(commitSharp, 140);
   }
 
   function syncStats(owner: PdfPages) {
@@ -819,6 +844,7 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     if (drag) cancelGesture(true);
     pointers.clear(); travel = null; entranceWanted = false;
     active = false; ++generation; clearTurn();
+    clearTimeout(zoomCommitTimer);
     renderer.domElement.style.opacity = '1';
     pdfiumEngine?.dispose();
     pdfiumEngine = null;
@@ -987,7 +1013,16 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   function pointerDown(event: PointerEvent) {
     if (!active || event.button !== 0) return;
     pointers.add(event.pointerId);
-    if (pointers.size > 1) { cancelGesture(true); return; }
+    if (event.pointerType === 'touch') touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size >= 2) {
+      cancelGesture(true);
+      if (touchPoints.size === 2) {
+        const [a, b] = [...touchPoints.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dist > 10) pinch = { startDist: dist, startZoom: zoom };
+      }
+      return;
+    }
     if (panel.dataset.state !== 'ready') return;
     event.preventDefault();
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, kind: zoom > 1 ? 'pan' : 'pending',
@@ -996,7 +1031,20 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   }
 
   function pointerMove(event: PointerEvent) {
-    if (!active || !drag || drag.id !== event.pointerId) return;
+    if (!active) return;
+    if (event.pointerType === 'touch' && touchPoints.has(event.pointerId)) {
+      touchPoints.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pinch && touchPoints.size === 2) {
+        const [a, b] = [...touchPoints.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dist > 10) {
+          event.preventDefault();
+          applyZoom(pinch.startZoom * (dist / pinch.startDist), false);
+        }
+        return;
+      }
+    }
+    if (!drag || drag.id !== event.pointerId) return;
     const gesture = drag, dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
     if (gesture.kind === 'pan') {
       element<HTMLInputElement>('reader-pan-x').value = String(THREE.MathUtils.clamp(gesture.panX - dx / renderer.domElement.clientWidth * 200 / (zoom - 1), -100, 100));
@@ -1021,6 +1069,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
 
   function pointerUp(event: PointerEvent) {
     pointers.delete(event.pointerId);
+    touchPoints.delete(event.pointerId);
+    if (pinch && touchPoints.size < 2) { pinch = null; applyZoom(zoom, true); }
     if (!drag || drag.id !== event.pointerId) return;
     const gesture = drag;
     if (gesture.kind === 'turn' && gesture.progress < 0.28) { cancelGesture(); return; }
@@ -1029,13 +1079,33 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   }
   function pointerCancel(event: PointerEvent) {
     pointers.delete(event.pointerId);
+    touchPoints.delete(event.pointerId);
+    if (pinch && touchPoints.size < 2) { pinch = null; applyZoom(zoom, true); }
     if (drag?.id === event.pointerId) cancelGesture();
   }
-  const blur = () => { pointers.clear(); cancelGesture(true); };
+  const blur = () => { pointers.clear(); touchPoints.clear(); pinch = null; cancelGesture(true); };
   const visibility = () => { if (document.hidden) blur(); };
   let lastWheelTurn = 0;
   function onWheel(event: WheelEvent) {
-    if (!active || viewMode !== '3d' || zoom > 1 || panel.dataset.state !== 'ready') return;
+    if (!active) return;
+    // Trackpad pinch-to-zoom (browsers dispatch wheel with ctrlKey=true) -> crisp PDF vector re-rasterization
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      const factor = Math.exp(-event.deltaY * 0.008);
+      applyZoom(zoom * factor, false);
+      return;
+    }
+    if (viewMode !== '3d' || panel.dataset.state !== 'ready') return;
+    if (zoom > 1.01) {
+      // When zoomed in, two-finger scroll pans smoothly across the magnified page
+      event.preventDefault();
+      const panX = element<HTMLInputElement>('reader-pan-x');
+      const panY = element<HTMLInputElement>('reader-pan-y');
+      panX.value = String(THREE.MathUtils.clamp(Number(panX.value) + event.deltaX / Math.max(1, renderer.domElement.clientWidth) * 140 / (zoom - 1), -100, 100));
+      panY.value = String(THREE.MathUtils.clamp(Number(panY.value) - event.deltaY / Math.max(1, renderer.domElement.clientHeight) * 140 / (zoom - 1), -100, 100));
+      frame();
+      return;
+    }
     if (Math.abs(event.deltaY) < 18 && Math.abs(event.deltaX) < 18) return;
     const now = performance.now();
     if (now - lastWheelTurn < 280) return;
@@ -1046,7 +1116,9 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   }
   const inputEvents = { pointerdown: pointerDown, pointermove: pointerMove, pointerup: pointerUp, pointercancel: pointerCancel, lostpointercapture: pointerCancel };
   for (const [name, handler] of Object.entries(inputEvents)) renderer.domElement.addEventListener(name, handler as EventListener);
+  // Capture pinch-to-zoom wheel across both 3D canvas, 3D overlay, and 2D clean stage
   renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
+  panel.addEventListener('wheel', onWheel, { passive: false });
   addEventListener('blur', blur); document.addEventListener('visibilitychange', visibility);
   document.addEventListener('fullscreenchange', syncFullscreenButtons);
   const toolObserver = new ResizeObserver(measureTools);
@@ -1115,10 +1187,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
   });
   element('reader-layout').addEventListener('change', () => { if (active) void show(anchor); });
   element('reader-zoom').addEventListener('change', () => {
-    zoom = Number(element<HTMLSelectElement>('reader-zoom').value);
-    element('reader-pan').hidden = zoom === 1;
     element<HTMLInputElement>('reader-pan-x').value = '0'; element<HTMLInputElement>('reader-pan-y').value = '100';
-    if (active) void show(anchor);
+    applyZoom(Number(element<HTMLSelectElement>('reader-zoom').value), true);
   });
   for (const id of ['reader-pan-x', 'reader-pan-y']) element(id).addEventListener('input', frame);
   element('reader-retry').addEventListener('click', () => {
@@ -1131,8 +1201,8 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
       close(); cleanView.dispose(); overlay3dView.dispose(); toolObserver.disconnect();
       for (const [name, handler] of Object.entries(inputEvents)) renderer.domElement.removeEventListener(name, handler as EventListener);
       renderer.domElement.removeEventListener('wheel', onWheel);
+      panel.removeEventListener('wheel', onWheel);
       removeEventListener('blur', blur); document.removeEventListener('visibilitychange', visibility);
-      document.removeEventListener('fullscreenchange', syncFullscreenButtons);
       geometry.dispose(); boxGeometry.dispose(); paperMaterial.dispose(); clothMaterial.dispose(); edgeMaterial.dispose(); foilMaterial.dispose(); cutMaterial.dispose();
       for (const leaf of leaves) { leaf.ink.material.dispose(); leaf.jacket.material.dispose(); leaf.foil.geometry.dispose(); leaf.cuts.geometry.dispose(); }
       for (const surface of flipSurfaces) { surface.mesh.geometry.dispose(); surface.mesh.material.dispose(); }
