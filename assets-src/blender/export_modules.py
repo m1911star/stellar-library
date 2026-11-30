@@ -9,8 +9,17 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from materials import create_material_library
-from modules import build_sci_fi_bookshelf, build_reading_desk_set, _make_box, _make_cyl, _link
-
+from modules import (
+    build_sci_fi_bookshelf,
+    build_reading_desk_set,
+    build_holographic_kiosk as build_kiosk_v2,
+    build_elevator_cabin as build_elevator_v2,
+    build_quiet_reading_pod,
+    build_atrium_holo_core,
+    _make_box,
+    _make_cyl,
+    _link,
+)
 OUT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", "public", "assets", "models"))
 os.makedirs(OUT_DIR, exist_ok=True)
 
@@ -112,10 +121,10 @@ def build_feature_pedestal(col, mats):
         obj.parent = root
         return obj
 
-    add(_make_cyl("Ped_Foot", 0.78, 0.12, (0, 0.06, 0), mats["charcoal"], col, verts=32, bevel=0.012))
-    add(_make_cyl("Ped_Stem", 0.36, 0.84, (0, 0.54, 0), mats["titanium"], col, verts=16, bevel=0.014))
+    add(_make_cyl("Ped_Foot", 0.78, 0.12, (0, 0.06, 0), mats["slate"], col, verts=32, bevel=0.012))
+    add(_make_cyl("Ped_Stem", 0.36, 0.84, (0, 0.54, 0), mats["ceramic"], col, verts=16, bevel=0.014))
     add(_make_cyl("Ped_BrassCollar", 0.56, 0.06, (0, 0.99, 0), mats["brass"], col, verts=32, bevel=0.008))
-    add(_make_box("Ped_Lectern", (0.72, 0.04, 0.52), (0, 1.08, 0), mats["walnut"], col, bevel=0.008, rot=(0.28, 0, 0)))
+    add(_make_box("Ped_Lectern", (0.72, 0.04, 0.52), (0, 1.08, 0), mats["wood"], col, bevel=0.008, rot=(0.28, 0, 0)))
     add(_make_box("Ped_LED", (0.58, 0.012, 0.012), (0, 1.04, 0.24), mats["led_warm"], col, bevel=0.002))
     return root
 
@@ -133,16 +142,16 @@ def main():
     build_reading_desk_set(col, mats, origin=(0, 0, 0))
     export_glb(os.path.join(OUT_DIR, "sci-fi-desk.glb"))
 
-    # 3. Holographic Search Kiosk
+    # 3. Holographic Star-Map Search Kiosk (V2)
     _, col = reset_scene()
     mats = create_material_library()
-    build_holographic_kiosk(col, mats)
+    build_kiosk_v2(col, mats, origin=(0, 0, 0))
     export_glb(os.path.join(OUT_DIR, "holo-kiosk.glb"))
 
-    # 4. Panoramic Glass Elevator Cabin
+    # 4. Panoramic Glass & Ceramic Elevator Cabin (V2)
     _, col = reset_scene()
     mats = create_material_library()
-    build_elevator_cabin(col, mats)
+    build_elevator_v2(col, mats, origin=(0, 0, 0))
     export_glb(os.path.join(OUT_DIR, "elevator-cabin.glb"))
 
     # 5. Architectural Display Pedestal
@@ -151,6 +160,17 @@ def main():
     build_feature_pedestal(col, mats)
     export_glb(os.path.join(OUT_DIR, "feature-pedestal.glb"))
 
+    # 6. 3F Quiet Acoustic Reading Pod (V2)
+    _, col = reset_scene()
+    mats = create_material_library()
+    build_quiet_reading_pod(col, mats, origin=(0, 0, 0))
+    export_glb(os.path.join(OUT_DIR, "quiet-pod.glb"))
+
+    # 7. Central Atrium Holographic Astrolabe Core (V2)
+    _, col = reset_scene()
+    mats = create_material_library()
+    build_atrium_holo_core(col, mats, origin=(0, 0, 0))
+    export_glb(os.path.join(OUT_DIR, "atrium-core.glb"))
 
 if __name__ == "__main__":
     main()

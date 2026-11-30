@@ -12,3 +12,7 @@ for (const directory of ['cmaps', 'standard_fonts', 'wasm']) {
 copyFileSync(new URL('LICENSE', source), new URL('LICENSE', destination));
 const pdfiumWasm = new URL('../node_modules/@embedpdf/pdfium/dist/pdfium.wasm', import.meta.url);
 copyFileSync(pdfiumWasm, new URL('pdfium.wasm', destination));
+const dracoSrc = new URL('../node_modules/three/examples/jsm/libs/draco/gltf/', import.meta.url);
+const dracoDst = new URL('../public/vendor/draco/', import.meta.url);
+mkdirSync(dracoDst, { recursive: true });
+cpSync(dracoSrc, dracoDst, { recursive: true });

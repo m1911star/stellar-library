@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 export type LoadedEnvironment = {
@@ -16,11 +17,13 @@ const assetUrl = (relative: string) =>
  */
 export function createAssetPipeline(renderer: THREE.WebGLRenderer) {
   const gltfLoader = new GLTFLoader();
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath(assetUrl('vendor/draco/'));
+  gltfLoader.setDRACOLoader(dracoLoader);
   const hdrLoader = new HDRLoader();
   const gltfCache = new Map<string, Promise<GLTF | null>>();
   const envCache = new Map<string, Promise<LoadedEnvironment | null>>();
   const owned = new Set<{ dispose(): void }>();
-
   function loadEnvironment(relativePath: string): Promise<LoadedEnvironment | null> {
     const key = assetUrl(relativePath);
     const existing = envCache.get(key);
@@ -64,6 +67,7 @@ export function createAssetPipeline(renderer: THREE.WebGLRenderer) {
     loadEnvironment,
     loadGltf,
     dispose() {
+      dracoLoader.dispose();
       for (const item of owned) item.dispose();
       owned.clear();
       envCache.clear();

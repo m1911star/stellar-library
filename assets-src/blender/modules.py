@@ -64,7 +64,7 @@ def _make_torus(name, major_r, minor_r, loc, mat, col, rot=(0, 0, 0), scale=(1, 
     return obj
 
 
-def build_sci_fi_bookshelf(col, mats, origin=(0, 0, 0)):
+def build_sci_fi_bookshelf(col, mats, origin=(0, 0, 0), include_books=True):
     """Future-tech modular bookshelf: matte aero-ceramic frame, glowing telemetry ticks,
     floating glass retainer edges, overhead holographic category projection banner, and book slots."""
     ox, oy, oz = origin
@@ -120,7 +120,7 @@ def build_sci_fi_bookshelf(col, mats, origin=(0, 0, 0)):
         if idx >= 1:
             add(_make_box(f"Shelf_GlassRail_{idx}", (W - 0.26, 0.055, 0.008), (0, dy + 0.056, D / 2 - 0.03), mats["glass"], col, bevel=0.001))
 
-        if idx < 4:
+        if include_books and idx < 4:
             for bay in (-1, 1):
                 cursor_x = bay * 0.62 - 0.46
                 end_x = bay * 0.62 + 0.46

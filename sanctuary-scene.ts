@@ -219,28 +219,28 @@ export function createSanctuaryScene({ renderer }: { renderer: THREE.WebGLRender
     }
   });
 
-  // Architectural PBR Palette (Micro-Concrete, Anodized Titanium, Champagne Brass, Smoked Walnut, Frosted Glass)
+  // Architectural PBR Palette (V2 Bright-Tech Aero-Ceramic, Cool Micro-Stone, Satin Slate, Champagne Brass)
   const matConcrete = new THREE.MeshStandardMaterial({
-    color: '#9fb0ba',
+    color: '#c8d5de',
     map: maps.stoneColor,
-    roughness: 0.74,
-    metalness: 0.14,
+    roughness: 0.56,
+    metalness: 0.04,
     bumpMap: maps.stoneBump,
-    bumpScale: 0.035,
+    bumpScale: 0.025,
     roughnessMap: maps.stoneRoughness,
   });
   const matTitanium = new THREE.MeshStandardMaterial({
-    color: '#20313d',
-    roughness: 0.36,
-    metalness: 0.78,
+    color: '#889aa8',
+    roughness: 0.42,
+    metalness: 0.14,
     bumpMap: maps.brushedMetalBump,
-    bumpScale: 0.025,
+    bumpScale: 0.015,
     roughnessMap: maps.brushedMetalRoughness,
   });
   const matCharcoal = new THREE.MeshStandardMaterial({
-    color: '#131d25',
-    roughness: 0.54,
-    metalness: 0.56,
+    color: '#2c3d4b',
+    roughness: 0.48,
+    metalness: 0.24,
   });
   const matBrass = new THREE.MeshStandardMaterial({
     color: '#c7a26b',
@@ -304,10 +304,10 @@ export function createSanctuaryScene({ renderer }: { renderer: THREE.WebGLRender
     return mesh;
   }
 
-  // Lighting: balanced cool skylight + warm architectural reading pools + 2F/3F perimeter wash
-  const hemi = new THREE.HemisphereLight('#9ec2dc', '#1f2b36', 1.45);
+  // Lighting: bright airy skylight + warm architectural reading pools + 2F/3F perimeter wash
+  const hemi = new THREE.HemisphereLight('#c4e0f4', '#314252', 1.85);
   scene.add(hemi);
-  const keyLight = new THREE.DirectionalLight('#e2eef8', 2.6);
+  const keyLight = new THREE.DirectionalLight('#f2f7fc', 3.1);
   keyLight.position.set(14, 34, 18);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
@@ -321,21 +321,21 @@ export function createSanctuaryScene({ renderer }: { renderer: THREE.WebGLRender
   keyLight.shadow.normalBias = 0.03;
   scene.add(keyLight);
 
-  const warmAtriumLight = new THREE.PointLight('#f3c586', 110, 42, 1.7);
-  warmAtriumLight.position.set(0, 4.2, 5.5);
+  const warmAtriumLight = new THREE.PointLight('#ffe0b2', 145, 48, 1.6);
+  warmAtriumLight.position.set(0, 4.4, 5.5);
   scene.add(warmAtriumLight);
 
-  const coreGlowLight = new THREE.PointLight('#6ce0dc', 135, 44, 1.7);
+  const coreGlowLight = new THREE.PointLight('#74ece8', 165, 48, 1.6);
   coreGlowLight.position.set(0, 11.2, 0);
   scene.add(coreGlowLight);
 
-  const upperWarmLight = new THREE.PointLight('#f2c88e', 95, 40, 1.7);
+  const upperWarmLight = new THREE.PointLight('#ffe2bc', 125, 44, 1.6);
   upperWarmLight.position.set(0, 14.2, -3.5);
   scene.add(upperWarmLight);
 
-  // Subtle architectural gallery wash lights around 2F shelves (keeps bookshelves inviting & legible)
+  // Architectural gallery wash lights around 2F shelves & 3F dome pods
   for (const [lx, lz] of [[-12.5, 9], [12.5, 9], [-12.5, -9], [12.5, -9]]) {
-    const wash = new THREE.PointLight('#ffdca8', 48, 22, 1.8);
+    const wash = new THREE.PointLight('#ffe6be', 68, 26, 1.7);
     wash.position.set(lx, FLOORS[1].y + 3.2, lz);
     scene.add(wash);
   }
@@ -785,12 +785,17 @@ export function createSanctuaryScene({ renderer }: { renderer: THREE.WebGLRender
     group.add(fb);
   }
 
-  void assets.loadGltf('assets/models/sci-fi-desk.glb').then(gltf => {
-    if (!gltf) return;
-    for (const { group } of deskAnchors) {
+  void Promise.all([
+    assets.loadGltf('assets/models/sci-fi-desk.glb'),
+    assets.loadGltf('assets/models/quiet-pod.glb'),
+  ]).then(([deskGltf, podGltf]) => {
+    if (!deskGltf && !podGltf) return;
+    for (const { group, spec } of deskAnchors) {
+      const sourceGltf = spec.floor === 2 && podGltf ? podGltf : deskGltf;
+      if (!sourceGltf) continue;
       const fb = group.getObjectByName('desk-fallback');
       if (fb) fb.visible = false;
-      const clone = gltf.scene.clone(true);
+      const clone = sourceGltf.scene.clone(true);
       clone.traverse(node => {
         if (node instanceof THREE.Mesh) {
           node.castShadow = true;
