@@ -5,6 +5,7 @@ __pycache__/
 .DS_Store
 public/pdfjs/
 public/vendor/draco/
+*.blend1
 .pi/goals/
 .pi/.goals-pool-snapshot.json
 .pi/subagents/
