@@ -1,0 +1,333 @@
+{
+  "schemaVersion": 1,
+  "coordinateSystem": "Three.js Y-up meters (1 unit = 1m)",
+  "spawn": {
+    "position": [
+      0.0,
+      0.0,
+      15.6
+    ],
+    "lookAt": [
+      0.0,
+      2.2,
+      0.0
+    ]
+  },
+  "floors": [
+    {
+      "id": "1F",
+      "label": "1F · 迎宾中庭与阅览厅",
+      "y": 0.0
+    },
+    {
+      "id": "2F",
+      "label": "2F · 环形主书廊",
+      "y": 4.5
+    },
+    {
+      "id": "3F",
+      "label": "3F · 穹顶观星静读区",
+      "y": 9.0
+    }
+  ],
+  "elevator": {
+    "shaftCenter": [
+      0.0,
+      0.0,
+      -10.8
+    ],
+    "cabinEntryFacing": [
+      0.0,
+      0.0,
+      1.0
+    ],
+    "stops": [
+      {
+        "floor": "1F",
+        "y": 0.0
+      },
+      {
+        "floor": "2F",
+        "y": 4.5
+      },
+      {
+        "floor": "3F",
+        "y": 9.0
+      }
+    ]
+  },
+  "secretRoom": {
+    "doorCenter": [
+      0.0,
+      9.0,
+      -15.6
+    ],
+    "roomCenter": [
+      0.0,
+      9.0,
+      -20.5
+    ],
+    "doorLeaves": [
+      "Door_Leaf_Left",
+      "Door_Leaf_Right"
+    ]
+  },
+  "bookshelves": [
+    {
+      "id": "shelf_2f_00",
+      "floor": "2F",
+      "categorySlot": 0,
+      "position": [
+        -8.948,
+        4.5,
+        -12.779
+      ],
+      "rotationY": 0.6109,
+      "slotCount": 126
+    },
+    {
+      "id": "shelf_2f_01",
+      "floor": "2F",
+      "categorySlot": 1,
+      "position": [
+        -13.774,
+        4.5,
+        -7.324
+      ],
+      "rotationY": 1.0821,
+      "slotCount": 126
+    },
+    {
+      "id": "shelf_2f_02",
+      "floor": "2F",
+      "categorySlot": 2,
+      "position": [
+        -15.6,
+        4.5,
+        0.0
+      ],
+      "rotationY": 1.5708,
+      "slotCount": 126
+    },
+    {
+      "id": "shelf_2f_03",
+      "floor": "2F",
+      "categorySlot": 3,
+      "position": [
+        -13.774,
+        4.5,
+        7.324
+      ],
+      "rotationY": 2.0595,
+      "slotCount": 126
+    },
+    {
+      "id": "shelf_2f_04",
+      "floor": "2F",
+      "categorySlot": 4,
+      "position": [
+        -8.948,
+        4.5,
+        12.779
+      ],
+      "rotationY": 2.5307,
+      "slotCount": 126
+    },
+    {
+      "id": "shelf_2f_05",
+      "floor": "2F",
+      "categorySlot": 5,
+      "position": [
+        8.948,
+        4.5,
+        12.779
+      ],
+      "rotationY": 3.7525,
+      "slotCount": 126
+    },
+    {
+      "id": "shelf_2f_06",
+      "floor": "2F",
+      "categorySlot": 6,
+      "position": [
+        13.774,
+        4.5,
+        7.324
+      ],
+      "rotationY": 4.2237,
+      "slotCount": 126
+    },
+    {
+      "id": "shelf_2f_07",
+      "floor": "2F",
+      "categorySlot": 7,
+      "position": [
+        15.6,
+        4.5,
+        0.0
+      ],
+      "rotationY": 4.7124,
+      "slotCount": 126
+    },
+    {
+      "id": "shelf_2f_08",
+      "floor": "2F",
+      "categorySlot": 8,
+      "position": [
+        13.774,
+        4.5,
+        -7.324
+      ],
+      "rotationY": 5.2011,
+      "slotCount": 126
+    },
+    {
+      "id": "shelf_2f_09",
+      "floor": "2F",
+      "categorySlot": 9,
+      "position": [
+        8.948,
+        4.5,
+        -12.779
+      ],
+      "rotationY": 5.6723,
+      "slotCount": 126
+    }
+  ],
+  "readingDesks": [
+    {
+      "id": "desk_1f_0",
+      "floor": "1F",
+      "position": [
+        -11.302,
+        0.0,
+        6.009
+      ],
+      "rotationY": 2.0595,
+      "seatWorldPos": [
+        -10.551,
+        1.15,
+        5.61
+      ]
+    },
+    {
+      "id": "desk_1f_1",
+      "floor": "1F",
+      "position": [
+        -6.783,
+        0.0,
+        10.855
+      ],
+      "rotationY": 2.5831,
+      "seatWorldPos": [
+        -6.333,
+        1.15,
+        10.134
+      ]
+    },
+    {
+      "id": "desk_1f_2",
+      "floor": "1F",
+      "position": [
+        6.783,
+        0.0,
+        10.855
+      ],
+      "rotationY": 3.7001,
+      "seatWorldPos": [
+        6.333,
+        1.15,
+        10.134
+      ]
+    },
+    {
+      "id": "desk_1f_3",
+      "floor": "1F",
+      "position": [
+        11.302,
+        0.0,
+        6.009
+      ],
+      "rotationY": 4.2237,
+      "seatWorldPos": [
+        10.551,
+        1.15,
+        5.61
+      ]
+    }
+  ],
+  "quietPods": [
+    {
+      "id": "pod_3f_0",
+      "floor": "3F",
+      "position": [
+        -11.304,
+        9.0,
+        -7.915
+      ],
+      "rotationY": 0.9599
+    },
+    {
+      "id": "pod_3f_1",
+      "floor": "3F",
+      "position": [
+        -11.304,
+        9.0,
+        7.915
+      ],
+      "rotationY": 2.1817
+    },
+    {
+      "id": "pod_3f_2",
+      "floor": "3F",
+      "position": [
+        11.304,
+        9.0,
+        7.915
+      ],
+      "rotationY": 4.1015
+    },
+    {
+      "id": "pod_3f_3",
+      "floor": "3F",
+      "position": [
+        11.304,
+        9.0,
+        -7.915
+      ],
+      "rotationY": 5.3233
+    }
+  ],
+  "kiosks": [
+    {
+      "id": "kiosk_1f_0",
+      "floor": "1F",
+      "position": [
+        -4.2,
+        0.0,
+        7.6
+      ],
+      "rotationY": -0.42
+    },
+    {
+      "id": "kiosk_1f_1",
+      "floor": "1F",
+      "position": [
+        4.2,
+        0.0,
+        7.6
+      ],
+      "rotationY": 0.42
+    },
+    {
+      "id": "kiosk_2f_bridge",
+      "floor": "2F",
+      "position": [
+        0.0,
+        4.5,
+        0.0
+      ],
+      "rotationY": 0.0
+    }
+  ]
+}
