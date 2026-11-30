@@ -4,6 +4,7 @@ captures/
 __pycache__/
 .DS_Store
 public/pdfjs/
+public/vendor/draco/
 .pi/goals/
 .pi/.goals-pool-snapshot.json
 .pi/subagents/
