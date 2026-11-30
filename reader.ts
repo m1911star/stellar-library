@@ -99,11 +99,22 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     status.textContent = '已保存高亮批注。';
   }
 
-  const cleanView = createCleanPdfView(cleanStage, { onCreateAnnotation: handleCreateAnnotation });
+  const cleanView = createCleanPdfView(cleanStage, {
+    onCreateAnnotation: handleCreateAnnotation,
+    onUpdateAnnotation: updateAnnotationNote,
+    onDeleteAnnotation: removeAnnotation,
+  });
   const overlay3dView = create3DTextOverlay(overlay3dStage, {
     onCreateAnnotation: handleCreateAnnotation,
+    onUpdateAnnotation: updateAnnotationNote,
+    onDeleteAnnotation: removeAnnotation,
     getPdfium: () => (pdfiumReady ? pdfiumEngine : null),
     onForwardPointerDown: event => pointerDown(event),
+    onScannedPage: pageNumber => {
+      if (active && panel.dataset.state === 'ready') {
+        status.textContent = `第 ${pageNumber} 页为扫描图像页，暂不含可选文本层。`;
+      }
+    },
   });
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#08131b');
   const book = new THREE.Group(); scene.add(book);
@@ -213,10 +224,47 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
     if (tab === 'search') searchInput.focus({ preventScroll: true });
   }
 
+  function exportNotesMarkdown() {
+    if (!source) return;
+    const lines: string[] = [`# ${source.title}`, ''];
+    if (source.author) lines.push(`> 作者：${source.author}`, '');
+    if (bookmarks.length) {
+      lines.push('## 书签', '');
+      for (const b of bookmarks) lines.push(`- P.${b.page}：${b.label}`);
+      lines.push('');
+    }
+    if (annotations.length) {
+      lines.push('## 划线与笔记', '');
+      for (const item of annotations) {
+        lines.push(`### P.${item.page}`, '', `> ${item.quote}`);
+        if (item.note) lines.push('', item.note);
+        lines.push('');
+      }
+    }
+    const md = lines.join('\n');
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${source.title.replace(/[\\/:*?"<>|]+/gu, '_')}-notes.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = '已导出阅读笔记（Markdown）。';
+  }
+
   function renderAnnotations() {
     overlay3dView.setAnnotations(annotations);
     cleanView.setAnnotations(annotations);
     notesContainer.replaceChildren();
+    if (annotations.length || bookmarks.length) {
+      const exportBtn = document.createElement('button');
+      exportBtn.type = 'button';
+      exportBtn.className = 'reader-drawer-item';
+      exportBtn.style.marginBottom = '8px';
+      exportBtn.textContent = '导出书签与笔记 (Markdown ↓)';
+      exportBtn.addEventListener('click', exportNotesMarkdown);
+      notesContainer.append(exportBtn);
+    }
     if (!annotations.length) {
       const empty = document.createElement('p');
       empty.className = 'reader-drawer-hint';
@@ -243,14 +291,40 @@ export function createReader({ renderer, camera, controls, invalidate, onClose }
       const jump = document.createElement('button');
       jump.type = 'button'; jump.textContent = `跳转 P.${item.page}`;
       jump.addEventListener('click', () => { if (active) void show(item.page); });
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button'; editBtn.textContent = '编辑';
+      editBtn.addEventListener('click', () => {
+        const nextNote = window.prompt('编辑批注笔记：', item.note ?? '');
+        if (nextNote !== null) void updateAnnotationNote(item.id, nextNote);
+      });
       const del = document.createElement('button');
       del.type = 'button'; del.textContent = '删除';
       del.addEventListener('click', () => { void removeAnnotation(item.id); });
-      actions.append(jump, del);
+      actions.append(jump, editBtn, del);
       card.append(actions);
       list.append(card);
     }
     notesContainer.append(list);
+  }
+
+  async function updateAnnotationNote(id: string, note: string) {
+    if (!source) return;
+    if (source.bookId) {
+      try {
+        const updated = await libraryClient.updateAnnotation(source.bookId, id, { note });
+        annotations = annotations.map(item => (item.id === id ? updated : item));
+        renderAnnotations();
+        status.textContent = '已更新批注笔记。';
+      } catch {
+        status.textContent = '更新批注失败，请检查本机服务连接。';
+      }
+      return;
+    }
+    const now = new Date().toISOString();
+    annotations = annotations.map(item => (item.id === id ? { ...item, note, updatedAt: now } : item));
+    try { localStorage.setItem(storageKey('annotations'), JSON.stringify(annotations)); } catch {}
+    renderAnnotations();
+    status.textContent = '已更新批注笔记。';
   }
 
   async function removeAnnotation(id: string) {

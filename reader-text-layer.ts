@@ -142,18 +142,63 @@ function extractSelectionDraft(scope: HTMLElement, container: HTMLElement, pageA
   };
 }
 
-function paintHighlights(layer: HTMLElement, pageNumber: number, annotations: Annotation[]) {
+function createHighlightActionPopover(container: HTMLElement, onEdit: (item: Annotation) => void, onDelete: (id: string) => void) {
+  const bar = document.createElement('div');
+  bar.className = 'clean-selection-bar';
+  bar.hidden = true;
+  bar.innerHTML = `
+    <button type="button" data-ann-action="edit">编辑笔记</button>
+    <button type="button" data-ann-action="copy">复制摘录</button>
+    <button type="button" data-ann-action="delete">删除高亮</button>`;
+  container.append(bar);
+  let targetItem: Annotation | null = null;
+
+  function hide() { bar.hidden = true; targetItem = null; }
+  function show(item: Annotation, clientX: number, clientY: number) {
+    targetItem = item;
+    const box = container.getBoundingClientRect();
+    bar.style.left = `${Math.max(12, Math.min(box.width - 230, clientX - box.left - 80))}px`;
+    bar.style.top = `${Math.max(10, Math.min(box.height - 52, clientY - box.top - 48))}px`;
+    bar.hidden = false;
+  }
+
+  bar.addEventListener('pointerdown', e => e.stopPropagation());
+  bar.addEventListener('click', e => {
+    const btn = (e.target as Element | null)?.closest<HTMLButtonElement>('button');
+    if (!btn || !targetItem) return;
+    const item = targetItem;
+    hide();
+    if (btn.dataset.annAction === 'copy') {
+      void navigator.clipboard?.writeText(item.quote).catch(() => {});
+    } else if (btn.dataset.annAction === 'edit') {
+      onEdit(item);
+    } else if (btn.dataset.annAction === 'delete') {
+      onDelete(item.id);
+    }
+  });
+  return { bar, show, hide };
+}
+
+function paintHighlights(layer: HTMLElement, pageNumber: number, annotations: Annotation[], onClickAnnotation?: (item: Annotation, event: MouseEvent) => void) {
   layer.replaceChildren();
   for (const item of annotations) {
     if (item.page !== pageNumber) continue;
     for (const rect of item.rects) {
       const mark = document.createElement('div');
       mark.className = `clean-highlight clean-highlight--${item.color}`;
+      mark.dataset.annotationId = item.id;
       mark.style.left = `${rect.x * 100}%`;
       mark.style.top = `${rect.y * 100}%`;
       mark.style.width = `${rect.w * 100}%`;
       mark.style.height = `${rect.h * 100}%`;
-      if (item.note) mark.title = item.note;
+      mark.title = item.note ? `${item.note}（点击编辑或删除）` : '点击编辑笔记或删除高亮';
+      if (onClickAnnotation) {
+        mark.addEventListener('pointerdown', e => e.stopPropagation());
+        mark.addEventListener('click', e => {
+          e.stopPropagation();
+          onClickAnnotation(item, e);
+        });
+      }
       layer.append(mark);
     }
   }
@@ -162,8 +207,10 @@ function paintHighlights(layer: HTMLElement, pageNumber: number, annotations: An
 /**
  * Clean 2D PDF study surface with official PDF.js v6 transparent TextLayer and persistent highlight overlays.
  */
-export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation }: {
+export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation, onUpdateAnnotation, onDeleteAnnotation }: {
   onCreateAnnotation: (draft: SelectionDraft, color: AnnotationColor, note: string) => Promise<void>;
+  onUpdateAnnotation?: (id: string, note: string) => Promise<void>;
+  onDeleteAnnotation?: (id: string) => Promise<void>;
 }) {
   const scroll = document.createElement('div');
   scroll.className = 'clean-pdf-scroll';
@@ -181,6 +228,14 @@ export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation 
     }
     void onCreateAnnotation(draft, action, '');
   });
+  const annPopover = createHighlightActionPopover(
+    container,
+    item => {
+      const nextNote = window.prompt('编辑批注笔记：', item.note ?? '');
+      if (nextNote !== null) void onUpdateAnnotation?.(item.id, nextNote);
+    },
+    id => { void onDeleteAnnotation?.(id); },
+  );
 
   let renderGeneration = 0;
   let currentAnnotations: Annotation[] = [];
@@ -188,9 +243,10 @@ export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation 
 
   function setAnnotations(annotations: Annotation[]) {
     currentAnnotations = annotations;
+    annPopover.hide();
     for (const [pageNumber, wrapper] of pageWrappers.entries()) {
       const layer = wrapper.querySelector<HTMLElement>('.clean-highlight-layer');
-      if (layer) paintHighlights(layer, pageNumber, currentAnnotations);
+      if (layer) paintHighlights(layer, pageNumber, currentAnnotations, (item, e) => { popover.hide(); annPopover.show(item, e.clientX, e.clientY); });
     }
   }
 
@@ -246,7 +302,7 @@ export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation 
       wrapper.append(canvas, highlightLayer, textLayerDiv);
       stage.append(wrapper);
       pageWrappers.set(pageNumber, wrapper);
-      paintHighlights(highlightLayer, pageNumber, currentAnnotations);
+      paintHighlights(highlightLayer, pageNumber, currentAnnotations, (item, e) => { popover.hide(); annPopover.show(item, e.clientX, e.clientY); });
 
       try {
         await page.render({ canvas, viewport: renderViewport }).promise;
@@ -268,6 +324,7 @@ export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation 
   function clear() {
     ++renderGeneration;
     popover.hide();
+    annPopover.hide();
     stage.replaceChildren();
     pageWrappers.clear();
   }
@@ -281,6 +338,7 @@ export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation 
       stage.removeEventListener('mouseup', handleMouseUp);
       stage.removeEventListener('touchend', handleMouseUp);
       popover.popover.remove();
+      annPopover.bar.remove();
       scroll.remove();
     },
   };
@@ -290,10 +348,13 @@ export function createCleanPdfView(container: HTMLElement, { onCreateAnnotation 
  * 3D Mode projected TextLayer overlay: aligns official PDF.js v6 TextLayer & highlights
  * directly onto stationary 3D book leaves while letting empty margins pass through to 3D drag-turn.
  */
-export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation, getPdfium, onForwardPointerDown }: {
+export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation, onUpdateAnnotation, onDeleteAnnotation, getPdfium, onForwardPointerDown, onScannedPage }: {
   onCreateAnnotation: (draft: SelectionDraft, color: AnnotationColor, note: string) => Promise<void>;
+  onUpdateAnnotation?: (id: string, note: string) => Promise<void>;
+  onDeleteAnnotation?: (id: string) => Promise<void>;
   getPdfium: () => PdfiumTextEngine | null;
   onForwardPointerDown?: (event: PointerEvent) => void;
+  onScannedPage?: (pageNumber: number) => void;
 }) {
   let activePdfiumDraft: SelectionDraft | null = null;
   let activeSelectionLayer: HTMLElement | null = null;
@@ -323,6 +384,14 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
     }
     void onCreateAnnotation(draft, action, '');
   });
+  const annPopover = createHighlightActionPopover(
+    container,
+    item => {
+      const nextNote = window.prompt('编辑批注笔记：', item.note ?? '');
+      if (nextNote !== null) void onUpdateAnnotation?.(item.id, nextNote);
+    },
+    id => { void onDeleteAnnotation?.(id); },
+  );
 
   let renderGeneration = 0;
   let lastSignature = '';
@@ -331,12 +400,12 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
 
   function setAnnotations(annotations: Annotation[]) {
     currentAnnotations = annotations;
+    annPopover.hide();
     for (const [pageNumber, wrapper] of pageWrappers.entries()) {
       const layer = wrapper.querySelector<HTMLElement>('.overlay-highlight-layer');
-      if (layer) paintHighlights(layer, pageNumber, currentAnnotations);
+      if (layer) paintHighlights(layer, pageNumber, currentAnnotations, (item, e) => { popover.hide(); annPopover.show(item, e.clientX, e.clientY); });
     }
   }
-
   function paintPdfiumSelection(selLayer: HTMLElement, rects: HighlightRect[]) {
     selLayer.replaceChildren();
     for (const rect of rects) {
@@ -510,9 +579,10 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
 
       const highlightLayer = document.createElement('div');
       highlightLayer.className = 'overlay-highlight-layer';
-      paintHighlights(highlightLayer, rect.pageNumber, currentAnnotations);
+      paintHighlights(highlightLayer, rect.pageNumber, currentAnnotations, (item, e) => { popover.hide(); annPopover.show(item, e.clientX, e.clientY); });
 
       if (pdfium) {
+        if (pdfium.pageCharCount(rect.pageNumber) === 0) onScannedPage?.(rect.pageNumber);
         const selLayer = document.createElement('div');
         selLayer.className = 'pdfium-selection-layer';
         const hitLayer = document.createElement('div');
@@ -565,6 +635,7 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
     lastSignature = '';
     clearPdfiumSelection();
     popover.hide();
+    annPopover.hide();
     for (const wrapper of pageWrappers.values()) wrapper.remove();
     pageWrappers.clear();
   }
@@ -579,6 +650,7 @@ export function create3DTextOverlay(container: HTMLElement, { onCreateAnnotation
       document.removeEventListener('mouseup', handleMouseUp);
       document.removeEventListener('touchend', handleMouseUp);
       popover.popover.remove();
+      annPopover.bar.remove();
     },
   };
 }

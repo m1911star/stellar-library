@@ -521,8 +521,8 @@ html[data-reading][data-reader-chrome="hidden"] .reader-drawer { top: 52px; bott
 .clean-pdf-stage { display: flex; gap: 12px; align-items: flex-start; justify-content: center; margin: 0 auto; }
 .clean-pdf-page { position: relative; background: #fff; box-shadow: 0 12px 38px rgba(0, 0, 0, 0.48); border-radius: 2px; overflow: hidden; flex: none; }
 .clean-highlight-layer,
-.overlay-highlight-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-.clean-highlight { position: absolute; border-radius: 2px; mix-blend-mode: multiply; }
+.overlay-highlight-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.clean-highlight { position: absolute; border-radius: 2px; mix-blend-mode: multiply; pointer-events: auto; cursor: pointer; }
 .clean-highlight--gold { background: rgba(244, 205, 94, 0.46); }
 .clean-highlight--cyan { background: rgba(105, 228, 220, 0.42); }
 .clean-highlight--mint { background: rgba(130, 224, 158, 0.44); }

@@ -119,6 +119,11 @@ export class PdfiumTextEngine {
     return entry;
   }
 
+  pageCharCount(pageNumber: number): number {
+    const entry = this.ensurePage(pageNumber);
+    return entry ? entry.charCount : -1;
+  }
+
   /**
    * Hit-test a normalized [0..1] top-left screen coordinate on a page and return the character index, or -1.
    * Note: PDF user space has origin at bottom-left, so yPdf = (1 - normY) * pageHeight.
