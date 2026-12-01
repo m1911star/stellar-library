@@ -749,6 +749,91 @@ export class LibraryStore {
     });
   }
 
+  listBooksWithNotes(bookId?: string): Array<{
+    book: LibraryBook;
+    bookmarks: Bookmark[];
+    annotations: Annotation[];
+  }> {
+    const books = bookId !== undefined
+      ? (() => {
+          const one = this.getBook(bookId);
+          return one ? [one] : [];
+        })()
+      : (this.#prepare(`${BOOK_SELECT} ORDER BY b.added_at DESC, b.id ASC`).all() as SqlRow[]).map(bookFromRow);
+
+    const results: Array<{ book: LibraryBook; bookmarks: Bookmark[]; annotations: Annotation[] }> = [];
+    for (const book of books) {
+      const bookmarks = this.listBookmarks(book.id);
+      const annotations = this.listAnnotations(book.id);
+      if (bookId !== undefined || bookmarks.length > 0 || annotations.length > 0) {
+        results.push({ book, bookmarks, annotations });
+      }
+    }
+    return results;
+  }
+
+  storageSnapshot(): {
+    activeBookCount: number;
+    activeVersionCount: number;
+    historicalVersionCount: number;
+    failedImportIds: string[];
+    activeSha256s: string[];
+  } {
+    const bookCountRow = this.#prepare('SELECT COUNT(*) AS total FROM books').get() as SqlRow;
+    const activeVerRow = this.#prepare(`
+      SELECT COUNT(*) AS total FROM versions v
+      WHERE EXISTS (SELECT 1 FROM books b WHERE b.current_version_id = v.id)`).get() as SqlRow;
+    const histVerRow = this.#prepare(`
+      SELECT COUNT(*) AS total FROM versions v
+      WHERE NOT EXISTS (SELECT 1 FROM books b WHERE b.current_version_id = v.id)`).get() as SqlRow;
+    const failedImportIds = (this.#prepare(`
+      SELECT id FROM imports WHERE status IN ('failed', 'duplicate')`).all() as SqlRow[])
+      .map(row => text(row, 'id'));
+    const activeSha256s = (this.#prepare(`
+      SELECT DISTINCT v.sha256 FROM books b
+      JOIN versions v ON v.id = b.current_version_id`).all() as SqlRow[])
+      .map(row => text(row, 'sha256'));
+    return {
+      activeBookCount: number(bookCountRow, 'total'),
+      activeVersionCount: number(activeVerRow, 'total'),
+      historicalVersionCount: number(histVerRow, 'total'),
+      failedImportIds,
+      activeSha256s,
+    };
+  }
+
+  pruneStorageRecords(): {
+    removedVersions: number;
+    removedImports: number;
+    activeSha256s: Set<string>;
+    retainedIncomingFiles: Set<string>;
+  } {
+    return this.#transaction(() => {
+      const verResult = this.#prepare(`
+        DELETE FROM versions
+        WHERE NOT EXISTS (SELECT 1 FROM books b WHERE b.current_version_id = versions.id)`).run();
+      const impResult = this.#prepare(`
+        DELETE FROM imports WHERE status IN ('failed', 'duplicate')`).run();
+      const activeSha256s = new Set(
+        (this.#prepare('SELECT DISTINCT sha256 FROM versions').all() as SqlRow[])
+          .map(row => text(row, 'sha256')),
+      );
+      const retainedIncomingFiles = new Set(
+        (this.#prepare(`SELECT id FROM imports WHERE status IN ('uploading', 'queued', 'processing')`).all() as SqlRow[])
+          .flatMap(row => {
+            const id = text(row, 'id');
+            return [`${id}.pdf`, `${id}.part`];
+          }),
+      );
+      return {
+        removedVersions: Number(verResult.changes),
+        removedImports: Number(impResult.changes),
+        activeSha256s,
+        retainedIncomingFiles,
+      };
+    });
+  }
+
   close(): void {
     if (this.#closed) return;
     this.#closed = true;

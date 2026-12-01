@@ -306,6 +306,30 @@ export async function createLibraryServer(options: {
       });
       return;
     }
+    if (url.pathname === '/api/storage') {
+      if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);
+      sendJson(response, 200, await library.storageSummary());
+      return;
+    }
+    if (url.pathname === '/api/storage/cleanup') {
+      if (method !== 'POST') return sendMethodNotAllowed(response, ['POST']);
+      sendJson(response, 200, await library.cleanupStorage());
+      return;
+    }
+    if (url.pathname === '/api/notes/export') {
+      if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);
+      const bookId = url.searchParams.get('bookId');
+      const md = library.exportNotesMarkdown(bookId && bookId.trim() !== '' ? bookId.trim() : undefined);
+      const body = Buffer.from(md, 'utf8');
+      response.writeHead(200, {
+        'Content-Type': 'text/markdown; charset=utf-8',
+        'Content-Length': body.byteLength,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      response.end(body);
+      return;
+    }
     if (url.pathname === '/api/books') {
       if (method !== 'GET') return sendMethodNotAllowed(response, ['GET']);
       sendJson(response, 200, library.listBooks(bookQuery(url)));

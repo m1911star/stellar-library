@@ -37,6 +37,8 @@ import type {
   ReadingLayout,
   ReadingState,
   ReadingStateUpdate,
+  StorageCleanupResult,
+  StorageSummary,
 } from '../library-contract.ts';
 import { startPdfWorker, type PdfWorkerHandle } from './pdf-worker.ts';
 import { processEpub } from './epub-worker.ts';
@@ -704,6 +706,162 @@ export class LocalLibrary {
       `许可：${license}`,
       '本地上架仅表示在此个人书库中显示，不代表公开发布、分享或许可已经核验。',
     ].join('\n');
+  }
+
+  exportNotesMarkdown(bookId?: string): string {
+    if (bookId !== undefined) this.getBook(bookId);
+    const entries = this.#store.listBooksWithNotes(bookId);
+    if (bookId !== undefined && entries.length === 1) {
+      return this.#formatBookNotesMarkdown(entries[0].book, entries[0].bookmarks, entries[0].annotations, 1);
+    }
+    const lines: string[] = [
+      '# 星穹档案馆 · 读书笔记与书摘汇总',
+      '',
+      `> 导出时间：${new Date().toISOString()} · 共 ${entries.length} 本含标注或书签藏书`,
+      '',
+    ];
+    if (entries.length === 0) {
+      lines.push('当前书库暂无已保存的书签或划线笔记。', '');
+      return lines.join('\n');
+    }
+    for (const entry of entries) {
+      lines.push(this.#formatBookNotesMarkdown(entry.book, entry.bookmarks, entry.annotations, 2), '');
+    }
+    return lines.join('\n');
+  }
+
+  #formatBookNotesMarkdown(book: LibraryBook, bookmarks: Bookmark[], annotations: Annotation[], headingDepth: 1 | 2): string {
+    const hBook = '#'.repeat(headingDepth);
+    const hSection = '#'.repeat(headingDepth + 1);
+    const hItem = '#'.repeat(headingDepth + 2);
+    const unitPrefix = book.format === 'epub' ? '第 ' : 'P.';
+    const unitSuffix = book.format === 'epub' ? ' 章' : '';
+    const locLabel = (page: number) => `${unitPrefix}${page}${unitSuffix}`;
+
+    const lines: string[] = [`${hBook} ${book.title}`, ''];
+    const metaParts = [
+      book.author ? `作者：${book.author}` : '',
+      book.collection ? `集合：${book.collection}` : '',
+      `格式：${book.format.toUpperCase()}`,
+    ].filter(Boolean);
+    if (metaParts.length > 0) lines.push(`> ${metaParts.join(' · ')}`, '');
+
+    if (bookmarks.length > 0) {
+      lines.push(`${hSection} 书签`, '');
+      for (const bm of bookmarks) {
+        lines.push(`- ${locLabel(bm.page)}：${bm.label}`);
+      }
+      lines.push('');
+    }
+    if (annotations.length > 0) {
+      lines.push(`${hSection} 划线与笔记`, '');
+      for (const ann of annotations) {
+        lines.push(`${hItem} ${locLabel(ann.page)} · [${ann.color}]`, '', `> ${ann.quote.replace(/\r?\n/gu, '\n> ')}`);
+        if (ann.note) lines.push('', ann.note);
+        lines.push('');
+      }
+    }
+    if (bookmarks.length === 0 && annotations.length === 0) {
+      lines.push('暂无书签或划线笔记。', '');
+    }
+    return lines.join('\n').trimEnd() + '\n';
+  }
+
+  async #directoryBytes(dirPath: string): Promise<number> {
+    let total = 0;
+    let entries;
+    try {
+      entries = await readdir(dirPath, { withFileTypes: true });
+    } catch (error) {
+      if (isMissing(error)) return 0;
+      throw error;
+    }
+    for (const entry of entries) {
+      const child = join(dirPath, entry.name);
+      if (entry.isDirectory()) total += await this.#directoryBytes(child);
+      else if (entry.isFile()) {
+        const info = await stat(child).catch(() => undefined);
+        if (info) total += info.size;
+      }
+    }
+    return total;
+  }
+
+  async storageSummary(): Promise<StorageSummary> {
+    const snap = this.#store.storageSnapshot();
+    const activeSet = new Set(snap.activeSha256s);
+    let totalStoredBytes = 0;
+    let reclaimableBytes = 0;
+
+    for (const baseDir of [this.#objectsDirectory, this.#derivedDirectory]) {
+      const entries = await readdir(baseDir, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        const target = join(baseDir, entry.name);
+        const bytes = entry.isDirectory()
+          ? await this.#directoryBytes(target)
+          : (await stat(target).catch(() => undefined))?.size ?? 0;
+        totalStoredBytes += bytes;
+        if (!activeSet.has(entry.name)) reclaimableBytes += bytes;
+      }
+    }
+
+    const failedFiles = new Set(snap.failedImportIds.map(id => `${id}.pdf`));
+    const incomingEntries = await readdir(this.#incomingDirectory, { withFileTypes: true }).catch(() => []);
+    for (const entry of incomingEntries) {
+      if (!entry.isFile()) continue;
+      const size = (await stat(join(this.#incomingDirectory, entry.name)).catch(() => undefined))?.size ?? 0;
+      totalStoredBytes += size;
+      if (failedFiles.has(entry.name)) reclaimableBytes += size;
+    }
+
+    return {
+      activeBookCount: snap.activeBookCount,
+      activeVersionCount: snap.activeVersionCount,
+      historicalVersionCount: snap.historicalVersionCount,
+      failedImportCount: snap.failedImportIds.length,
+      reclaimableBytes,
+      totalStoredBytes,
+    };
+  }
+
+  async cleanupStorage(): Promise<StorageCleanupResult> {
+    if (this.#closed) throw new LibraryError(503, 'Library is closing');
+    if (this.#receiving.size > 0 || this.#pumpPromise !== undefined || this.#queue.length > 0) {
+      throw new LibraryError(409, '请等待当前上传与解析任务完成后再执行存储清理');
+    }
+    const pruned = this.#store.pruneStorageRecords();
+    let reclaimedBytes = 0;
+    const removedShaDirs = new Set<string>();
+
+    for (const baseDir of [this.#objectsDirectory, this.#derivedDirectory]) {
+      const entries = await readdir(baseDir, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (pruned.activeSha256s.has(entry.name)) continue;
+        const target = join(baseDir, entry.name);
+        const bytes = entry.isDirectory()
+          ? await this.#directoryBytes(target)
+          : (await stat(target).catch(() => undefined))?.size ?? 0;
+        await rm(target, { recursive: true, force: true }).catch(() => undefined);
+        reclaimedBytes += bytes;
+        if (/^[0-9a-f]{64}$/iu.test(entry.name)) removedShaDirs.add(entry.name.toLowerCase());
+      }
+    }
+
+    const incomingEntries = await readdir(this.#incomingDirectory, { withFileTypes: true }).catch(() => []);
+    for (const entry of incomingEntries) {
+      if (pruned.retainedIncomingFiles.has(entry.name)) continue;
+      const target = join(this.#incomingDirectory, entry.name);
+      const bytes = entry.isFile() ? ((await stat(target).catch(() => undefined))?.size ?? 0) : 0;
+      await rm(target, { recursive: true, force: true }).catch(() => undefined);
+      reclaimedBytes += bytes;
+    }
+
+    return {
+      removedVersions: pruned.removedVersions,
+      removedImports: pruned.removedImports,
+      removedObjectDirs: removedShaDirs.size,
+      reclaimedBytes,
+    };
   }
 
   close(): Promise<void> {

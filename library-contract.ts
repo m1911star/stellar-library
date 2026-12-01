@@ -163,3 +163,19 @@ export type FullTextSearchResult = {
   query: string;
   hits: FullTextHit[];
 };
+
+export type StorageSummary = {
+  activeBookCount: number;
+  activeVersionCount: number;
+  historicalVersionCount: number;
+  failedImportCount: number;
+  reclaimableBytes: number;
+  totalStoredBytes: number;
+};
+
+export type StorageCleanupResult = {
+  removedVersions: number;
+  removedImports: number;
+  removedObjectDirs: number;
+  reclaimedBytes: number;
+};

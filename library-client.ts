@@ -1,4 +1,4 @@
-import type { Annotation, AnnotationCreate, AnnotationUpdate, BatchBookResult, BatchBookUpdate, Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, EpubBookContent, FullTextSearchResult, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate } from './library-contract';
+import type { Annotation, AnnotationCreate, AnnotationUpdate, BatchBookResult, BatchBookUpdate, Bookmark, BookPage, BookQuery, BookSearchResult, BookUpdate, EpubBookContent, FullTextSearchResult, ImportJob, ImportPage, ImportRequest, LibraryBook, LibraryInfo, ReadingState, ReadingStateUpdate, StorageCleanupResult, StorageSummary } from './library-contract';
 
 const SERVICE_HINT = '本地书库服务未连接。请运行 npm run dev，或 npm run build 后运行 npm start。';
 
@@ -100,6 +100,25 @@ export class LibraryClient {
     const search = new URLSearchParams({ q });
     if (collection) search.set('collection', collection);
     return this.request<FullTextSearchResult>(`search?${search}`);
+  }
+  storageSummary() {
+    return this.request<StorageSummary>('storage');
+  }
+  cleanupStorage() {
+    return this.request<StorageCleanupResult>('storage/cleanup', 'POST');
+  }
+  async exportNotesMarkdown(bookId?: string): Promise<string> {
+    const query = bookId ? `?bookId=${encodeURIComponent(bookId)}` : '';
+    const response = await fetch(`/api/notes/export${query}`, { cache: 'no-store' });
+    if (!response.ok) {
+      let detail = `导出书摘失败（${response.status}）。`;
+      try {
+        const parsed = await response.json();
+        if (parsed?.error) detail = parsed.error;
+      } catch {}
+      throw new Error(detail);
+    }
+    return response.text();
   }
   imports(page = 1, pageSize = 50) { return this.request<ImportPage>(`imports?page=${page}&pageSize=${pageSize}`); }
   importJob(id: string) { return this.request<ImportJob>(`imports/${encodeURIComponent(id)}`); }
