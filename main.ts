@@ -463,8 +463,8 @@ function start() {
       triangles: renderer.info.render.triangles,
       textures: renderer.info.memory.textures,
     }),
-    teleport: (x, y, z, yaw, pitch) => fps.teleportTo(x, y, z, yaw, pitch),
-    callElevator: floor => world.callElevator(floor),
+    teleport: (x, y, z, yaw, pitch) => { fps.teleportTo(x, y, z, yaw, pitch); invalidate(); },
+    callElevator: floor => { world.callElevator(floor); invalidate(); },
     openLibrary: () => openLibrary(),
   };
 
