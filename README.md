@@ -77,11 +77,11 @@ npm test              # 运行 Playwright 浏览器场景回归（python3 tests/
 | `sanctuary-scene.ts` / `architecture-layout.ts` / `assets-loader.ts` | 三层档案馆几何、Blender Draco GLB 装配、楼层坐标与电梯/书架/座椅布局 |
 | `fps-controller.ts` / `wayfinder.ts` / `spatial-audio.ts` | `three-mesh-bvh` 胶囊体物理漫游、全息寻路光带与空间音效 |
 | `reader.ts` / `reader-text-layer.ts` / `pdf-pages.ts` / `pdfium-text-engine.ts` / `pdf-limits.ts` | 3D 翻页与 2D 精读 PDF 阅读器、PDF.js + PDFium WASM 选字、高亮标注与缓存边界 |
-| `reader-epub.ts` | 可重排 EPUB 阅读器 |
+| `reader-epub.ts` | 可重排 EPUB 阅读器（主题、字号、选字高亮标注、书签与 Markdown 导出） |
 | `library-panel.ts` / `library-client.ts` / `library-contract.ts` | 个人书库与全文检索 UI、类型化 API 客户端、前后端共享类型契约 |
-| `admin.html` / `admin.ts` / `admin.css` | 独立的导入任务、书目元数据、集合与版本管理页面 |
+| `admin.html` / `admin.ts` / `admin.css` | 独立的拖拽导入、书目元数据、Markdown 书摘导出与存储空间回收管理页面 |
 | `server/` | Node >=24 原生 TS 后端：`main.ts`、`http.ts`、`library.ts`、`store.ts`、`pdf-worker.ts`、`epub-worker.ts` |
-| `rigs/` | 相机跟随、后处理栈与首帧静态合批工具 |
+| `rigs/post-stack.ts` | 场景 Bloom 后处理与色调映射栈 |
 | `music-player.ts` / `render-loop.ts` / `dom.ts` | 单实例钢琴声景、按需渲染循环与 DOM 辅助 |
 | `scripts/` | 依赖资源复制（`copy-pdf-assets.mjs`）、模型/环境生成脚本与字体源码打包工具 |
 | `assets-src/blender/` | Blender 源脚本、`.blend` 与模块化导出资产（集成契约见 `assets-src/blender/out/full_library/INTEGRATION_CONTRACT.md`） |
