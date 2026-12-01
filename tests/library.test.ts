@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { request as httpRequest } from 'node:http';
 import { createHash } from 'node:crypto';
-import type { LibraryBook, ImportJob, LibraryInfo, BookPage } from '../library-contract.ts';
+import type { Annotation, Bookmark, BookPage, ImportJob, LibraryBook, LibraryInfo, StorageCleanupResult, StorageSummary } from '../library-contract.ts';
 
 const sample = await readFile(new URL('../public/books/zh-0087_read.pdf', import.meta.url));
 const damaged = await readFile(new URL('./fixtures/damaged.pdf', import.meta.url));
@@ -562,5 +562,89 @@ test('EPUB ingestion extracts sanitized chapters, enters FTS5 search, and reject
     const badJob = await upload(app, 'evil.epub', makeSampleEpub(true));
     assert.equal(badJob.status, 'failed');
     assert.match(badJob.error ?? '', /unsafe path traversal/i);
+  });
+});
+
+test('Markdown notes export covers single EPUB/PDF book and full library', async () => {
+  await isolated(async app => {
+    const pdfJob = await upload(app, 'book.pdf', sample);
+    const epubJob = await upload(app, 'voyage.epub', makeSampleEpub(false));
+    assert.equal(pdfJob.status, 'ready');
+    assert.equal(epubJob.status, 'ready');
+    const pdfId = pdfJob.bookId!;
+    const epubId = epubJob.bookId!;
+
+    await json<Bookmark>(app, `/api/books/${epubId}/bookmarks`, 'POST', { page: 1, label: '启航节点' });
+    await json<Annotation>(app, `/api/books/${epubId}/annotations`, 'POST', {
+      page: 1,
+      rects: [{ x: 0, y: 0, w: 1, h: 0.04 }],
+      quote: '跃迁引擎在静默星海点亮。',
+      note: '关键设定',
+      color: 'cyan',
+    });
+    await json<Annotation>(app, `/api/books/${pdfId}/annotations`, 'POST', {
+      page: 2,
+      rects: [{ x: 0.1, y: 0.2, w: 0.5, h: 0.05 }],
+      quote: '测试摘录片段',
+      note: 'PDF 批注',
+      color: 'gold',
+    });
+
+    const singleResp = await fetch(`${app.base}/api/notes/export?bookId=${encodeURIComponent(epubId)}`);
+    assert.equal(singleResp.status, 200);
+    assert.match(singleResp.headers.get('content-type') ?? '', /text\/markdown/u);
+    const singleMd = await singleResp.text();
+    assert.match(singleMd, /# 星际航行手记/u);
+    assert.match(singleMd, /第 1 章：启航节点/u);
+    assert.match(singleMd, /跃迁引擎在静默星海点亮。/u);
+    assert.match(singleMd, /关键设定/u);
+
+    const allResp = await fetch(`${app.base}/api/notes/export`);
+    assert.equal(allResp.status, 200);
+    const allMd = await allResp.text();
+    assert.match(allMd, /共 2 本含标注或书签藏书/u);
+    assert.match(allMd, /星际航行手记/u);
+    assert.match(allMd, /测试摘录片段/u);
+  });
+});
+
+test('Storage summary and cleanup reclaim historical versions and failed imports while keeping active books intact', async () => {
+  await isolated(async (app, dir) => {
+    const initialJob = await upload(app, 'v1.pdf', single);
+    assert.equal(initialJob.status, 'ready');
+    const bookId = initialJob.bookId!;
+    const v1Book = await json<LibraryBook>(app, `/api/books/${bookId}`);
+
+    const replaceJob = await upload(app, 'v2.pdf', sample, bookId);
+    assert.equal(replaceJob.status, 'ready');
+    const v2Book = await json<LibraryBook>(app, `/api/books/${bookId}`);
+    assert.notEqual(v1Book.sha256, v2Book.sha256);
+
+    const failedJob = await upload(app, 'damaged.pdf', damaged);
+    assert.equal(failedJob.status, 'failed');
+
+    const before = await json<StorageSummary>(app, '/api/storage');
+    assert.equal(before.activeBookCount, 1);
+    assert.equal(before.activeVersionCount, 1);
+    assert.equal(before.historicalVersionCount, 1);
+    assert.ok(before.failedImportCount >= 1);
+    assert.ok(before.reclaimableBytes > 0);
+
+    const cleanup = await json<StorageCleanupResult>(app, '/api/storage/cleanup', 'POST');
+    assert.equal(cleanup.removedVersions, 1);
+    assert.ok(cleanup.removedImports >= 1);
+    assert.ok(cleanup.removedObjectDirs >= 1);
+    assert.ok(cleanup.reclaimedBytes > 0);
+
+    const after = await json<StorageSummary>(app, '/api/storage');
+    assert.equal(after.historicalVersionCount, 0);
+    assert.equal(after.failedImportCount, 0);
+    assert.equal(after.reclaimableBytes, 0);
+
+    // Active v2 original must still be readable; historical v1 object directory must be gone
+    const activeFileResp = await fetch(`${app.base}${v2Book.fileUrl}`);
+    assert.equal(activeFileResp.status, 200);
+    assert.equal((await activeFileResp.arrayBuffer()).byteLength, sample.byteLength);
+    await assert.rejects(stat(join(dir, 'objects', v1Book.sha256)));
   });
 });
