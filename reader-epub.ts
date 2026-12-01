@@ -1,11 +1,19 @@
 import { LibraryClient } from './library-client';
-import type { EpubBookContent, LibraryBook } from './library-contract';
+import type { Annotation, AnnotationColor, Bookmark, EpubBookContent, LibraryBook } from './library-contract';
 
 export type EpubTheme = 'night' | 'sepia' | 'paper';
 
+type EpubSelectionDraft = {
+  quote: string;
+  anchorX: number;
+  anchorY: number;
+};
+
+const COLORS: AnnotationColor[] = ['gold', 'cyan', 'mint', 'rose'];
+
 /**
- * Clean reflowable EPUB reader overlay. Shares bookmarks, reading progress, and chapter search
- * with the same local SQLite library backend.
+ * Clean reflowable EPUB reader overlay. Shares bookmarks, reading progress,
+ * highlight annotations, and Markdown export with the local SQLite backend.
  */
 export function createEpubReader({ onClose }: { onClose: () => void }) {
   const client = new LibraryClient();
@@ -23,6 +31,8 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
       </div>
       <div class="epub-actions">
         <button id="epub-toc-toggle" type="button" aria-expanded="false">章节目录</button>
+        <button id="epub-bookmark" type="button" aria-pressed="false" title="添加或移除当前章书签">☆ 书签</button>
+        <button id="epub-notes-toggle" type="button" aria-expanded="false">笔记 · 书摘</button>
         <label class="epub-control">字号
           <select id="epub-font-size">
             <option value="16">16px</option>
@@ -44,11 +54,20 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
     <div class="epub-body">
       <aside id="epub-toc" class="epub-toc" hidden></aside>
       <article id="epub-content" class="epub-content" tabindex="0"></article>
+      <aside id="epub-notes" class="epub-notes" aria-label="EPUB 笔记与书签" hidden></aside>
+    </div>
+    <div id="epub-selection-bar" class="epub-selection-bar" hidden>
+      <span class="epub-color-row">
+        ${COLORS.map(c => `<button type="button" data-epub-color="${c}" aria-label="使用 ${c} 高亮"></button>`).join('')}
+      </span>
+      <button type="button" data-epub-action="note">笔记</button>
+      <button type="button" data-epub-action="copy">复制</button>
     </div>
     <footer class="epub-footer">
       <button id="epub-prev" type="button">← 上一章</button>
       <span id="epub-progress"></span>
       <button id="epub-next" type="button">下一章 →</button>
+      <span id="epub-status" class="epub-status" role="status" aria-live="polite"></span>
       <a id="epub-original" target="_blank" rel="noopener">原始 EPUB ↗</a>
     </footer>`;
   document.querySelector('#app')!.append(root);
@@ -57,13 +76,18 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
   const creditEl = root.querySelector<HTMLElement>('#epub-credit')!;
   const tocEl = root.querySelector<HTMLElement>('#epub-toc')!;
   const tocToggle = root.querySelector<HTMLButtonElement>('#epub-toc-toggle')!;
+  const bookmarkBtn = root.querySelector<HTMLButtonElement>('#epub-bookmark')!;
+  const notesEl = root.querySelector<HTMLElement>('#epub-notes')!;
+  const notesToggle = root.querySelector<HTMLButtonElement>('#epub-notes-toggle')!;
   const contentEl = root.querySelector<HTMLElement>('#epub-content')!;
   const progressEl = root.querySelector<HTMLElement>('#epub-progress')!;
+  const statusEl = root.querySelector<HTMLElement>('#epub-status')!;
   const prevBtn = root.querySelector<HTMLButtonElement>('#epub-prev')!;
   const nextBtn = root.querySelector<HTMLButtonElement>('#epub-next')!;
   const fontSelect = root.querySelector<HTMLSelectElement>('#epub-font-size')!;
   const themeSelect = root.querySelector<HTMLSelectElement>('#epub-theme')!;
   const originalLink = root.querySelector<HTMLAnchorElement>('#epub-original')!;
+  const selectionBar = root.querySelector<HTMLElement>('#epub-selection-bar')!;
 
   let active = false;
   let currentBook: LibraryBook | null = null;
@@ -71,6 +95,18 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
   let chapterIndex = 1;
   let generation = 0;
   let returnFocus: HTMLElement | null = null;
+  let bookmarks: Bookmark[] = [];
+  let annotations: Annotation[] = [];
+  let activeDraft: EpubSelectionDraft | null = null;
+
+  function setStatus(message: string) {
+    statusEl.textContent = message;
+  }
+
+  function hideSelectionBar() {
+    activeDraft = null;
+    selectionBar.hidden = true;
+  }
 
   function applyPreferences() {
     const size = localStorage.getItem('stellar-epub:font') || '18';
@@ -79,6 +115,12 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
     themeSelect.value = theme;
     root.dataset.theme = theme;
     contentEl.style.fontSize = `${size}px`;
+  }
+
+  function syncBookmarkButton() {
+    const has = bookmarks.some(b => b.page === chapterIndex);
+    bookmarkBtn.setAttribute('aria-pressed', String(has));
+    bookmarkBtn.textContent = has ? '★ 已书签' : '☆ 书签';
   }
 
   function renderToc() {
@@ -99,8 +141,259 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
     tocEl.append(list);
   }
 
+  /** Wrap matching quote text in <mark class="epub-mark"> inside current chapter DOM. */
+  function highlightChapterMarks() {
+    // Strip existing marks first by re-rendering only when called right after innerHTML set, or unwrap cleanly.
+    const existingMarks = contentEl.querySelectorAll('mark.epub-mark');
+    for (const mark of existingMarks) {
+      const parent = mark.parentNode;
+      if (!parent) continue;
+      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+      parent.removeChild(mark);
+      parent.normalize();
+    }
+
+    const chapterNotes = annotations.filter(a => a.page === chapterIndex && a.quote.trim().length > 0);
+    if (chapterNotes.length === 0) return;
+
+    for (const ann of chapterNotes) {
+      const needle = ann.quote.trim();
+      const walker = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      let matched = false;
+      while (!matched && (node = walker.nextNode())) {
+        const textNode = node as Text;
+        if (!textNode.nodeValue || textNode.parentElement?.closest('mark.epub-mark')) continue;
+        const idx = textNode.nodeValue.indexOf(needle);
+        if (idx === -1) continue;
+        const range = document.createRange();
+        range.setStart(textNode, idx);
+        range.setEnd(textNode, idx + needle.length);
+        const mark = document.createElement('mark');
+        mark.className = 'epub-mark';
+        mark.dataset.color = ann.color;
+        mark.dataset.annotationId = ann.id;
+        mark.title = ann.note ? `批注：${ann.note}（点击编辑）` : '点击编辑批注或删除高亮';
+        try {
+          range.surroundContents(mark);
+          matched = true;
+        } catch {
+          // Cross-element selection falls back to note panel visibility without mutating DOM tree.
+        }
+      }
+    }
+  }
+
+  function downloadMarkdown(filename: string, md: string) {
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function exportNotesMarkdown() {
+    if (!currentBook) return;
+    const safeName = `${currentBook.title.replace(/[\\/:*?"<>|]+/gu, '_')}-notes.md`;
+    try {
+      const md = await client.exportNotesMarkdown(currentBook.id);
+      downloadMarkdown(safeName, md);
+      setStatus('已导出阅读笔记（Markdown）。');
+    } catch {
+      const lines: string[] = [`# ${currentBook.title}`, ''];
+      if (currentBook.author) lines.push(`> 作者：${currentBook.author}`, '');
+      if (bookmarks.length) {
+        lines.push('## 书签', '');
+        for (const b of bookmarks) lines.push(`- 第 ${b.page} 章：${b.label}`);
+        lines.push('');
+      }
+      if (annotations.length) {
+        lines.push('## 划线与笔记', '');
+        for (const ann of annotations) {
+          lines.push(`### 第 ${ann.page} 章 · [${ann.color}]`, '', `> ${ann.quote}`);
+          if (ann.note) lines.push('', ann.note);
+          lines.push('');
+        }
+      }
+      downloadMarkdown(safeName, lines.join('\n'));
+      setStatus('已导出阅读笔记（Markdown）。');
+    }
+  }
+
+  function renderNotesPanel() {
+    notesEl.replaceChildren();
+    const header = document.createElement('div');
+    header.className = 'epub-notes-head';
+    header.innerHTML = `<strong>笔记与书签</strong><span>${annotations.length} 条划线 · ${bookmarks.length} 书签</span>`;
+    notesEl.append(header);
+
+    if (annotations.length > 0 || bookmarks.length > 0) {
+      const exportBtn = document.createElement('button');
+      exportBtn.type = 'button';
+      exportBtn.className = 'epub-export-btn';
+      exportBtn.textContent = '导出书签与笔记 (Markdown ↓)';
+      exportBtn.addEventListener('click', () => { void exportNotesMarkdown(); });
+      notesEl.append(exportBtn);
+    }
+
+    if (bookmarks.length > 0) {
+      const bmTitle = document.createElement('p');
+      bmTitle.className = 'epub-notes-sub';
+      bmTitle.textContent = '章节书签';
+      notesEl.append(bmTitle);
+      const bmList = document.createElement('div');
+      bmList.className = 'epub-notes-list';
+      for (const bm of bookmarks) {
+        const row = document.createElement('div');
+        row.className = 'epub-bm-row';
+        const jump = document.createElement('button');
+        jump.type = 'button';
+        jump.textContent = `第 ${bm.page} 章 · ${bm.label}`;
+        jump.addEventListener('click', () => showChapter(bm.page));
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.textContent = '×';
+        del.setAttribute('aria-label', '删除书签');
+        del.addEventListener('click', () => { void removeBookmark(bm.id); });
+        row.append(jump, del);
+        bmList.append(row);
+      }
+      notesEl.append(bmList);
+    }
+
+    const annTitle = document.createElement('p');
+    annTitle.className = 'epub-notes-sub';
+    annTitle.textContent = '划线与批注';
+    notesEl.append(annTitle);
+
+    if (annotations.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'epub-notes-empty';
+      empty.textContent = '在正文中拖选文字即可四色高亮、复制或记录批注。';
+      notesEl.append(empty);
+      return;
+    }
+
+    const list = document.createElement('div');
+    list.className = 'epub-notes-list';
+    for (const item of annotations) {
+      const card = document.createElement('article');
+      card.className = 'reader-note-card';
+      card.dataset.color = item.color;
+      const quote = document.createElement('blockquote');
+      quote.textContent = item.quote.length > 140 ? `${item.quote.slice(0, 139)}…` : item.quote;
+      card.append(quote);
+      if (item.note) {
+        const noteP = document.createElement('p');
+        noteP.textContent = item.note;
+        card.append(noteP);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'reader-note-actions';
+      const jump = document.createElement('button');
+      jump.type = 'button';
+      jump.textContent = `第 ${item.page} 章`;
+      jump.addEventListener('click', () => showChapter(item.page));
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.textContent = '编辑';
+      editBtn.addEventListener('click', () => {
+        const nextNote = window.prompt('编辑批注笔记：', item.note ?? '');
+        if (nextNote !== null) void updateAnnotationNote(item.id, nextNote);
+      });
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.textContent = '删除';
+      delBtn.addEventListener('click', () => { void removeAnnotation(item.id); });
+      actions.append(jump, editBtn, delBtn);
+      card.append(actions);
+      list.append(card);
+    }
+    notesEl.append(list);
+  }
+
+  async function toggleBookmark() {
+    if (!currentBook || !content) return;
+    const existing = bookmarks.find(b => b.page === chapterIndex);
+    if (existing) {
+      await removeBookmark(existing.id);
+      return;
+    }
+    const chapter = content.chapters[chapterIndex - 1];
+    try {
+      const created = await client.addBookmark(currentBook.id, chapterIndex, chapter?.title || `第 ${chapterIndex} 章`);
+      bookmarks = [...bookmarks, created].sort((a, b) => a.page - b.page);
+      syncBookmarkButton();
+      renderNotesPanel();
+      setStatus(`已添加第 ${chapterIndex} 章书签。`);
+    } catch {
+      setStatus('添加书签失败，请检查本机服务连接。');
+    }
+  }
+
+  async function removeBookmark(id: string) {
+    if (!currentBook) return;
+    try {
+      await client.deleteBookmark(currentBook.id, id);
+      bookmarks = bookmarks.filter(b => b.id !== id);
+      syncBookmarkButton();
+      renderNotesPanel();
+      setStatus('已移除书签。');
+    } catch {
+      setStatus('移除书签失败。');
+    }
+  }
+
+  async function createHighlight(quote: string, color: AnnotationColor, note = '') {
+    if (!currentBook) return;
+    try {
+      const created = await client.addAnnotation(currentBook.id, {
+        page: chapterIndex,
+        rects: [{ x: 0, y: 0, w: 1, h: 0.04 }],
+        quote,
+        note,
+        color,
+      });
+      annotations = [...annotations, created].sort((a, b) => a.page - b.page);
+      highlightChapterMarks();
+      renderNotesPanel();
+      setStatus(note ? '已保存划线与批注。' : '已添加高亮划线。');
+    } catch {
+      setStatus('保存高亮失败，请检查本机服务连接。');
+    }
+  }
+
+  async function updateAnnotationNote(id: string, note: string) {
+    if (!currentBook) return;
+    try {
+      const updated = await client.updateAnnotation(currentBook.id, id, { note });
+      annotations = annotations.map(item => (item.id === id ? updated : item));
+      highlightChapterMarks();
+      renderNotesPanel();
+      setStatus('已更新批注笔记。');
+    } catch {
+      setStatus('更新批注失败。');
+    }
+  }
+
+  async function removeAnnotation(id: string) {
+    if (!currentBook) return;
+    try {
+      await client.deleteAnnotation(currentBook.id, id);
+      annotations = annotations.filter(item => item.id !== id);
+      highlightChapterMarks();
+      renderNotesPanel();
+      setStatus('已删除划线批注。');
+    } catch {
+      setStatus('删除批注失败。');
+    }
+  }
+
   function showChapter(index: number) {
     if (!content || !currentBook) return;
+    hideSelectionBar();
     const clamped = Math.max(1, Math.min(content.chapters.length, index));
     chapterIndex = clamped;
     const chapter = content.chapters[clamped - 1];
@@ -109,15 +402,47 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
     progressEl.textContent = `第 ${clamped} / ${content.chapters.length} 章 · ${chapter.title}`;
     prevBtn.disabled = clamped <= 1;
     nextBtn.disabled = clamped >= content.chapters.length;
+    syncBookmarkButton();
     renderToc();
+    highlightChapterMarks();
     void client.saveReadingState(currentBook.id, { page: clamped, layout: 'single', zoom: 1 }).catch(() => {});
+  }
+
+  function inspectSelection() {
+    if (!active || !currentBook) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      hideSelectionBar();
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!contentEl.contains(range.commonAncestorContainer)) {
+      hideSelectionBar();
+      return;
+    }
+    const quote = sel.toString().replace(/\s+/gu, ' ').trim();
+    if (!quote) {
+      hideSelectionBar();
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    const rootRect = root.getBoundingClientRect();
+    const anchorX = Math.max(12, Math.min(rootRect.width - 260, rect.left - rootRect.left + rect.width / 2 - 110));
+    const anchorY = Math.max(64, rect.top - rootRect.top - 48);
+    activeDraft = { quote, anchorX, anchorY };
+    selectionBar.style.left = `${anchorX}px`;
+    selectionBar.style.top = `${anchorY}px`;
+    selectionBar.hidden = false;
   }
 
   async function open(book: LibraryBook, trigger?: HTMLElement | null, initialChapter?: number) {
     const token = ++generation;
     returnFocus = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     currentBook = book;
+    bookmarks = [];
+    annotations = [];
     active = true;
+    hideSelectionBar();
     applyPreferences();
     root.hidden = false;
     document.documentElement.dataset.reading = 'true';
@@ -125,20 +450,28 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
     creditEl.textContent = [book.author || '作者未填写', book.collection, `${book.pageCount} 章`].filter(Boolean).join(' · ');
     originalLink.href = book.fileUrl;
     tocEl.hidden = true;
+    notesEl.hidden = true;
     tocToggle.setAttribute('aria-expanded', 'false');
+    notesToggle.setAttribute('aria-expanded', 'false');
+    setStatus('');
     contentEl.innerHTML = '<p class="epub-loading">正在加载 EPUB 章节内容…</p>';
     progressEl.textContent = '加载中…';
     prevBtn.disabled = nextBtn.disabled = true;
 
     try {
-      const [loaded, savedState] = await Promise.all([
+      const [loaded, savedState, savedBookmarks, savedAnnotations] = await Promise.all([
         client.epubContent(book.id, book.versionId),
         client.readingState(book.id).catch(() => null),
+        client.bookmarks(book.id).catch(() => []),
+        client.annotations(book.id).catch(() => []),
       ]);
       if (!active || token !== generation) return;
       content = loaded;
+      bookmarks = savedBookmarks;
+      annotations = savedAnnotations;
       const start = initialChapter ?? savedState?.page ?? 1;
       showChapter(start);
+      renderNotesPanel();
       contentEl.focus({ preventScroll: true });
     } catch (error) {
       if (active && token === generation) {
@@ -152,8 +485,11 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
     if (!active) return;
     active = false;
     ++generation;
+    hideSelectionBar();
     currentBook = null;
     content = null;
+    bookmarks = [];
+    annotations = [];
     root.hidden = true;
     delete document.documentElement.dataset.reading;
     returnFocus?.focus({ preventScroll: true });
@@ -167,12 +503,18 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
     if (event.target instanceof HTMLElement && event.target.matches('input,select,textarea')) return;
     if (event.key === 'ArrowLeft') { event.preventDefault(); showChapter(chapterIndex - 1); }
     if (event.key === 'ArrowRight') { event.preventDefault(); showChapter(chapterIndex + 1); }
+    if (event.key === 'b' || event.key === 'B') { event.preventDefault(); void toggleBookmark(); }
   }
 
   tocToggle.addEventListener('click', () => {
     tocEl.hidden = !tocEl.hidden;
     tocToggle.setAttribute('aria-expanded', String(!tocEl.hidden));
   });
+  notesToggle.addEventListener('click', () => {
+    notesEl.hidden = !notesEl.hidden;
+    notesToggle.setAttribute('aria-expanded', String(!notesEl.hidden));
+  });
+  bookmarkBtn.addEventListener('click', () => { void toggleBookmark(); });
   prevBtn.addEventListener('click', () => showChapter(chapterIndex - 1));
   nextBtn.addEventListener('click', () => showChapter(chapterIndex + 1));
   root.querySelector('#epub-close')!.addEventListener('click', close);
@@ -183,6 +525,48 @@ export function createEpubReader({ onClose }: { onClose: () => void }) {
   themeSelect.addEventListener('change', () => {
     root.dataset.theme = themeSelect.value;
     try { localStorage.setItem('stellar-epub:theme', themeSelect.value); } catch {}
+  });
+
+  contentEl.addEventListener('mouseup', () => { setTimeout(inspectSelection, 10); });
+  contentEl.addEventListener('touchend', () => { setTimeout(inspectSelection, 30); });
+  contentEl.addEventListener('scroll', hideSelectionBar, { passive: true });
+  contentEl.addEventListener('click', event => {
+    const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('mark.epub-mark') : null;
+    if (!target) return;
+    const id = target.dataset.annotationId;
+    const item = annotations.find(a => a.id === id);
+    if (!item) return;
+    const nextNote = window.prompt('编辑批注（输入 /delete 可删除此高亮）：', item.note ?? '');
+    if (nextNote === null) return;
+    if (nextNote.trim() === '/delete') void removeAnnotation(item.id);
+    else void updateAnnotationNote(item.id, nextNote);
+  });
+
+  selectionBar.addEventListener('mousedown', event => { event.preventDefault(); });
+  selectionBar.addEventListener('click', event => {
+    const button = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>('button') : null;
+    if (!button || !activeDraft) return;
+    const draft = activeDraft;
+    const color = button.dataset.epubColor as AnnotationColor | undefined;
+    const action = button.dataset.epubAction;
+    window.getSelection()?.removeAllRanges();
+    hideSelectionBar();
+
+    if (color) {
+      void createHighlight(draft.quote, color);
+      return;
+    }
+    if (action === 'copy') {
+      void navigator.clipboard?.writeText(draft.quote).then(
+        () => setStatus('已复制选中文字。'),
+        () => setStatus('复制失败。'),
+      );
+      return;
+    }
+    if (action === 'note') {
+      const note = window.prompt('为所选文字添加批注：', '');
+      if (note !== null) void createHighlight(draft.quote, 'gold', note);
+    }
   });
 
   return {

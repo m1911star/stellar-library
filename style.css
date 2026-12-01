@@ -664,6 +664,28 @@ html[data-reading][data-reader-chrome="hidden"] .reader-drawer { top: 52px; bott
 .epub-content blockquote { margin: 1em 0; padding: 8px 16px; border-left: 3px solid var(--gold); opacity: 0.88; }
 .epub-loading { text-align: center; opacity: 0.7; margin-top: 48px; }
 #epub-progress { font-size: 12px; opacity: 0.85; min-width: 150px; text-align: center; }
+.epub-status { font-size: 11px; opacity: 0.78; }
+.epub-notes { width: min(320px, 84vw); overflow-y: auto; padding: 12px; border-left: 1px solid var(--line); display: grid; align-content: start; gap: 10px; }
+.epub-notes-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; }
+.epub-notes-head span { opacity: 0.7; font-size: 11px; }
+.epub-notes-sub { margin: 4px 0 0; font-size: 11px; opacity: 0.7; letter-spacing: 0.08em; }
+.epub-notes-empty { margin: 0; font-size: 12px; opacity: 0.7; line-height: 1.6; }
+.epub-notes-list { display: grid; gap: 8px; }
+.epub-export-btn { width: 100%; justify-content: center; border-color: var(--cyan) !important; }
+.epub-bm-row { display: flex; gap: 6px; }
+.epub-bm-row > button:first-child { flex: 1; justify-content: flex-start; text-align: left; }
+.epub-selection-bar { position: absolute; z-index: 14; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid #8bd5ce77; border-radius: 8px; background: #0c202bf2; color: #e7f0ee; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); backdrop-filter: blur(12px); }
+.epub-color-row { display: flex; gap: 5px; padding-right: 6px; border-right: 1px solid var(--line); }
+.epub-selection-bar .epub-color-row button { width: 22px; height: 22px; min-height: 22px; padding: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.45); }
+.epub-selection-bar button[data-epub-color="gold"] { background: #e6be56; }
+.epub-selection-bar button[data-epub-color="cyan"] { background: #63d9d2; }
+.epub-selection-bar button[data-epub-color="mint"] { background: #7fd89b; }
+.epub-selection-bar button[data-epub-color="rose"] { background: #e88799; }
+.epub-selection-bar > button { min-height: 28px; padding: 0 9px; font-size: 12px; }
+mark.epub-mark { padding: 1px 2px; border-radius: 3px; color: inherit; cursor: pointer; background: rgba(230, 190, 86, 0.34); }
+mark.epub-mark[data-color="cyan"] { background: rgba(99, 217, 210, 0.32); }
+mark.epub-mark[data-color="mint"] { background: rgba(127, 216, 155, 0.32); }
+mark.epub-mark[data-color="rose"] { background: rgba(232, 135, 153, 0.34); }
 
 /* Startup Loader & Error */
 #loading {
