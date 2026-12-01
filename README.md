@@ -1,215 +1,112 @@
-# Stellar Library · 星际图书馆
+# Stellar Library · 星穹档案馆
 
-一个使用 Vite、Three.js 和原生 DOM 构建的程序化 3D 图书馆。可切换视角或操纵程序化角色在地面层自由漫游，与六位自主行走的访客和六件典藏相遇；支持真实中文 PDF 的稳定镜头 3D 翻页、单/双页、跳页、高清缩放、鼠标/触屏拖页，并提供两首授权清晰、按需播放的钢琴背景音乐。
+基于 Vite 8、Three.js、TypeScript 与 Node.js (`>=24`) 原生 TypeScript 后端构建的 3D 星穹图书馆与本机个人数字书库。
 
-## 当前状态
+在三层连通的科幻档案馆中支持第一人称漫游（楼梯、全景电梯、实体书架取书、入座静读与全息寻路），支持真实 PDF（3D 翻页 + 精读选字 + PDFium WASM 像素级选字与高亮标注）与 EPUB 可重排阅读、SQLite FTS5 跨书全文检索，以及两首 CC BY 4.0 授权钢琴声景与空间音效。
 
-| 能力 | 状态 |
+## 核心能力
+
+| 模块 | 当前能力 |
 | --- | --- |
-| 图书馆场景、实例化背景藏书、四个预设视角 | 已实现 |
-| 目录与场景拾取、典藏详情、相机交互 | 已实现 |
-| 场景暂停、光照切换、响应式布局、基础键盘操作 | 已实现 |
-| 真实 PDF 阅读与拟真翻页 | 核心五阶段完成：单/双页、稳定镜头翻页、装帧/拖动、缩放平移、有界缓存与错误恢复 |
-| TypeScript 与独立类型检查 | 全部应用源码为 strict TS，`npm run typecheck` 覆盖所有模块；仅构建脚本保留 `.mjs` |
-| 授权清晰的钢琴背景音乐 | 已实现：两首原始 CC BY 4.0 钢琴录音、单实例播放器、偏好/后台/失败处理 |
-| 可移动、可交互的小人角色 | 已实现：第三人称自由移动、六位 NPC、地面/展台边界、近距离典藏交互及移动触控 |
-| 本机个人书库 | 已实现：分页书目、中文子串检索、集合筛选，任意已入库 PDF 不依赖展台即可阅读 |
-| 个人书库管理 | 已实现：单本/批量 PDF 导入、任务/重试/去重、元数据和集合整理、上架/下架、草稿预览与新版本 |
+| 三层 3D 星穹档案馆 | 1F 迎宾中庭 / 2F 环形主书廊 / 3F 穹顶观星静读区；Blender 模块化 Draco GLB 资产与 `three-mesh-bvh` 物理胶囊体碰撞 |
+| 第一人称漫游与空间交互 | Pointer Lock / 拖拽环顾、`WASD` + `Shift` 轻跑、真实楼梯攀爬、全景电梯直达三层、入座静读、实体书架取书、全息寻路光带、移动端触控盘 |
+| 真实 PDF 阅读 | 3D 立体翻页（单/双页、鼠标/触屏拖页、捏合与高清重绘、固定镜头）与 2D 精读模式切换；原生 TextLayer + `@embedpdf/pdfium` WASM 像素级选字、多色高亮与笔记编辑/删除、Markdown 导出、扫描件提示、沉浸模式（隐藏上下栏） |
+| EPUB 阅读 | 服务端章节解析与封面提取、前端可重排阅读器（夜间/羊皮纸/纸白主题、字号、目录、进度与书签同步） |
+| 本机个人书库与全文检索 | 独立 `/admin.html` 批量导入、任务队列/重试/去重、元数据与集合管理、上架/下架、草稿预览、原子换版；SQLite FTS5 跨书全文检索与直达页码跳转 |
+| 声景与空间音效 | 两首 Kevin MacLeod CC BY 4.0 钢琴录音（单实例按需加载，不自动播放），外加脚步、电梯、翻页等可开关空间音效 |
 
-背景实例书的数量不代表可阅读 PDF 的数量；六件典藏的当前文字属于原创虚构展陈介绍，不是已经接入的真实书籍正文。
+详细的产品边界、资源准入与交互契约见 [docs/CORE.md](docs/CORE.md)。
 
-## 文档导航
+## 环境与快速开始
 
-- [核心产品与内容规范](docs/CORE.md)：内容范围、书目与 PDF 绑定、资源许可、阅读交互和验收标准。
-- [实施计划](PLAN.md)：阅读五阶段、音乐与角色漫游阶段，以及 TS、视觉和资源约束。
-- 本文说明**当前代码**如何安装、运行和验证；计划中的命令或目录不冒充已存在的功能。
-
-真实 PDF 阅读五阶段、钢琴背景音乐，以及用户随后启动的**角色/NPC 自由漫游阶段均已交付**。阶段记录、提交清单与证据见 [交付日志](docs/DELIVERY.md)。
-
-## 环境与安装
-
-- Node.js `>=24.0.0` 与 npm；本机服务使用 Node 原生 TypeScript 和 SQLite，实际验证为 Node.js 24.14.1。
-- 支持 WebGL 2 的现代浏览器，建议启用硬件加速。
-- Python 3、Python Playwright 1.60.0 和对应 Chromium **只在运行浏览器测试时需要**（见 `tests/requirements.txt`）。
-- 个人书库使用本机 Node 服务、SQLite 和磁盘文件；无需外部数据库、云存储或账号。静态预览仅保留展陈与示例阅读，不包含个人书库 API。
+- **Node.js `>=24.0.0`** 与 npm（后端直接使用 Node 原生 TypeScript 与 `node:sqlite`，无需额外编译步骤）。
+- 支持 WebGL 2 的现代浏览器（建议启用硬件加速）。
+- Python 3 + Playwright（仅在运行 `npm test` 浏览器场景测试时需要，见 `tests/requirements.txt`）。
 
 ```sh
 npm ci
 npm run dev
 ```
 
-访问 `http://127.0.0.1:4178`。本机服务只监听回环地址；端口占用时退出，不会自动换端口。可用 `PORT` 指定另一个端口。
+访问 `http://127.0.0.1:4178/`（书库管理页面位于 `/admin.html`）。本机服务仅监听回环地址 `127.0.0.1`，端口占用时直接退出；可通过 `PORT` 指定其他端口。
 
-当前锁定版本：`three@0.180.0`、`postprocessing@6.39.4`、`vite@8.3.0`、`pdfjs-dist@6.3.289`、`typescript@7.0.2`、`@types/three@0.180.0`，以锁文件为准。开发/构建会从锁定的 PDF.js 包复制同源 CMap、字体和 WASM 支持文件。
+> `npm run dev` 与 `npm run build` 会自动运行 `scripts/copy-pdf-assets.mjs`，从锁定依赖复制 `pdfjs-dist`（CMap / 标准字体 / WASM）、`@embedpdf/pdfium`（`pdfium.wasm`）与 Three.js Draco 解码器到 `public/pdfjs/` 和 `public/vendor/draco/`。请勿手改这些生成目录。
 
-## 本机书库运行与存储
+## 常用命令
 
-生产运行使用 `npm run build && npm start`；`npm run preview` 是没有书库 API 的纯静态预览。开发运行 `npm run dev`，API 与 Vite 页面使用同一端口。
+```sh
+npm run dev           # 复制支持资源并启动本机服务 + Vite 开发中间件（默认 127.0.0.1:4178）
+npm run build         # 复制支持资源并构建多页应用（index.html + admin.html）至 dist/
+npm start             # 启动生产服务，提供 dist/ 静态页面与 /api/* 书库接口
+npm run preview       # 纯静态预览 dist/（不含个人书库 /api/*）
+npm run typecheck     # 分别检查前端（tsconfig.json）与后端（tsconfig.server.json）
+npm run test:library  # 运行 Node 原生后端与 SQLite/FTS5/EPUB/PDF 测试（tests/library.test.ts）
+npm test              # 运行 Playwright 浏览器场景回归（python3 tests/check_scene.py）
+```
 
-书目、文档版本与导入任务持久化到 `~/.stellar-library/library.sqlite`；原件按 SHA-256 放在 `objects/`，封面和按页提取的文字放在 `derived/`，未完成或失败任务的原件在 `incoming/`。内容不写入 Git、`public/` 或 `dist/`。更改存储位置可设置绝对路径，例如 `STELLAR_DATA_DIR="$HOME/Documents/StellarLibrary" npm start`。
+## 本机书库运行、存储与备份
 
-新 PDF 默认草稿；上架仅表示在个人阅读目录中显示，不提供公开分享。原件保持不变，成功的新版本才切换当前版本；坏文件、新版本处理失败与重复文件各有独立任务结果。元数据搜索支持中文子串、集合过滤和分页，不是 OCR 或正文全文检索。
+- **数据目录**：默认位于 `~/.stellar-library/`，可通过绝对路径环境变量覆盖：
+  ```sh
+  STELLAR_DATA_DIR="$HOME/Documents/StellarLibrary" npm start
+  ```
+- **目录结构**：`library.sqlite`（书目、版本、任务、阅读进度、书签、高亮笔记与 FTS5 索引）、`objects/`（按 SHA-256 不可变存储的原件）、`derived/`（封面与派生文本/章节）、`incoming/`（上传中或失败待重试文件）。个人书库内容不写入 Git、`public/` 或 `dist/`。
+- **导入与管理**：在首页点“书库管理 ↗”或从“我的书库”进入 `/admin.html`，支持单本/批量导入 PDF 与 EPUB。新书默认草稿，可先预览再上架；换版时保留旧版本，新版本解析成功后原子切换。
+- **安全边界**：本机 HTTP API 校验回环 `Host` / `Origin`，写操作要求服务会话令牌；不提供多用户账号、公开分享或磁盘加密。单文件上传上限 250 MiB，单 PDF 上限 5000 页、处理超时 2 分钟。
+- **单实例锁与备份**：同一数据目录同时只允许一个服务实例运行（OS 文件锁保护）。备份前请先 `Ctrl+C` 停止服务，再复制**整个数据目录**（确保 `library.sqlite`、WAL 与 `objects/`、`derived/` 一致），恢复时将 `STELLAR_DATA_DIR` 指向副本启动。
 
-本机 HTTP API 拒绝外部 Host/Origin，写操作需要本次服务会话令牌；这不等于抵御其他本机进程，也不提供磁盘加密。Node 24 的 `node:sqlite` 会输出实验性 API 提示，未屏蔽该提示。后端回归运行 `npm run test:library`。
-
-### 导入与管理
-
-从“我的书库 → 导入 / 管理书库”进入 `/admin.html`。选择一份或多份 PDF 后点“开始顺序上传”：上传与后台解析分开，任务列表显示排队、处理中、已就绪、失败或重复文件。成功文件不会被同批坏文件撤销；坏文件显示原因，可保留原件重试。重复原件提供已有书籍入口，不生成另一本副本。
-
-选中书籍后编辑标题、作者、语言、分类、集合、简介、来源和许可。集合通过输入名称建立，供阅读目录筛选。点“保存元数据”，或“保存并上架 / 保存并下架”；后两项同时保存当前编辑，避免丢失尚未单独保存的字段。切换书目或离开页面时，未保存修改有确认提示；后台处理完成只更新版本信息，不覆盖正在编辑的元数据。
-
-草稿可通过“预览草稿”真实阅读，无需先上架。上传新版本时继续保留旧版本，只有新文件处理成功才切换；失败原因显示在任务与编辑区，旧书保持可读。任务跟踪不依赖当前任务分页；页面进入后台时停止轮询，返回后继续。当前只接受本地 PDF，不提供 OCR、远程抓取、EPUB 或公开分享。
-
-### 备份与恢复
-
-先用 `Ctrl+C` 关闭正在使用该数据目录的服务，再复制**完整数据目录**到新的备份位置；不要仅复制运行中的 `library.sqlite`，WAL、原件、版本与派生文件必须保持一致。恢复时使用备份目录的副本启动，例如 `STELLAR_DATA_DIR="$HOME/Documents/StellarLibrary-restored" npm start`。更换电脑后安装 Node 24、运行 `npm ci` 与根路径构建，再挂载恢复目录。
-
-同一数据目录只允许一个服务实例：启动前取得独立 SQLite 文件锁，进程退出或崩溃后由 OS 释放；不要手动删除运行中的锁文件。中断上传会明确失败，已上传的排队/处理中任务在重启后恢复；同一任务的并发上传被拒绝而不删除正在接收的原件。当前不自动删除历史版本或失败任务原件，请在备份时计入这些空间。
-
-单 PDF 上限 250 MiB、5000 页；处理超时 2 分钟。第一页封面最长边 512，按页文字提取最多 200 万字符并记录截断；文本只是派生资源，扫描文档不会自动获得 OCR。页面尺寸沿用 3D 阅读器安全边界，导入和阅读共用检查。书库没有硬编码六本上限，但未做万本/百万本容量或低端设备性能认证。
-
-
-
-
-## 当前操作
+## 交互操作
 
 | 操作 | 效果 |
 | --- | --- |
-| 拖动场景 / 滚轮 | 旋转相机 / 缩放 |
-| 点击目录项或可拾取典藏 | 打开同一书目对应的详情与近观视角 |
-| 右上角“我的书库”（小屏为书本图标） | 打开已上架的个人藏书，检索/筛选后直接阅读；关闭恢复原相机与焦点 |
-| 视角按钮 / `1`–`4` | 全馆总览、星核中庭、空中书廊、穹顶俯瞰 |
-| `Home` | 返回全馆总览 |
-| `Space` / 暂停按钮 | 切换场景环境动画 |
-| `Escape` | 按当前层级关闭音乐面板、书库面板、典藏详情，或退出角色漫游 |
-| 光照按钮 | 在星夜与暖光之间切换 |
-| 右上角“收起侧栏 / 展开侧栏” | 收起或显示介绍与目录，场景随之使用可用宽度 |
-| 全屏按钮 | 进入时自动收起侧栏，仍可手动展开；退出时恢复进入前的侧栏状态 |
-| “♪ 声景”（阅读时也可用） | 打开背景音乐面板；播放/暂停、静音、音量和曲目选择彼此独立于场景暂停 |
-| 右侧“漫游” | 进入/退出第三人称地面层漫游；退出时恢复进入前的预设视角 |
-| 漫游中的 `WASD` / 方向键 | 相对镜头移动角色；拖动画面环绕，滚轮缩放 |
-| “光梯” / `PageUp`、`PageDown` | 在中庭、阅读平台、七层书廊、三座连接桥和观景环之间切换 |
-| 漫游中的 `E` / “查看附近典藏” | 距离展台足够近时打开其稳定书目详情；手机使用方向控制盘 |
+| 点击画面 / 按住左键拖动 | 锁定鼠标自由环顾 / 拖拽环顾 |
+| `WASD` / `Shift` | 第一人称移动 / 轻跑（移动端使用屏幕方向盘） |
+| `E` | 靠近书架、座椅、检索台或电梯按钮时交互 |
+| `1` / `2` / `3`（在电梯内） | 选择 1F / 2F / 3F 全景电梯目标楼层 |
+| `Tab` / “我的书库”按钮 | 打开个人书库与跨书全文检索面板 |
+| “楼层 · 设置”抽屉 | 快捷传送楼层、呼叫电梯、切换星夜/暖白灯光、开关空间音效、暂停星核动画、全屏 |
+| 阅读器内 `←` / `→` / `PageUp` / `PageDown` / `Space` | 翻页（3D 模式支持鼠标/触屏拖页与双指捏合缩放） |
+| 阅读器内 `H` / `F` / `B` / `Escape` | 切换沉浸模式 / 全屏 / 书签 / 关闭阅读器 |
+| “♪ 声景” | 打开钢琴背景音乐面板（阅读时同步保留入口） |
 
-相机和视角快捷键在场景画布或页面主体获得焦点时生效，不替代表单控件的键盘行为。全屏能力取决于浏览器支持。系统启用 reduced-motion 时，场景默认暂停。
+## 项目结构
 
-### 角色与 NPC 自由漫游
+| 路径 | 职责 |
+| --- | --- |
+| `index.html` / `main.ts` / `style.css` | 3D 档案馆主入口、HUD、键盘/交互编排与按需渲染调度 |
+| `sanctuary-scene.ts` / `architecture-layout.ts` / `assets-loader.ts` | 三层档案馆几何、Blender Draco GLB 装配、楼层坐标与电梯/书架/座椅布局 |
+| `fps-controller.ts` / `wayfinder.ts` / `spatial-audio.ts` | `three-mesh-bvh` 胶囊体物理漫游、全息寻路光带与空间音效 |
+| `reader.ts` / `reader-text-layer.ts` / `pdf-pages.ts` / `pdfium-text-engine.ts` / `pdf-limits.ts` | 3D 翻页与 2D 精读 PDF 阅读器、PDF.js + PDFium WASM 选字、高亮标注与缓存边界 |
+| `reader-epub.ts` | 可重排 EPUB 阅读器 |
+| `library-panel.ts` / `library-client.ts` / `library-contract.ts` | 个人书库与全文检索 UI、类型化 API 客户端、前后端共享类型契约 |
+| `admin.html` / `admin.ts` / `admin.css` | 独立的导入任务、书目元数据、集合与版本管理页面 |
+| `server/` | Node >=24 原生 TS 后端：`main.ts`、`http.ts`、`library.ts`、`store.ts`、`pdf-worker.ts`、`epub-worker.ts` |
+| `rigs/` | 相机跟随、后处理栈与首帧静态合批工具 |
+| `music-player.ts` / `render-loop.ts` / `dom.ts` | 单实例钢琴声景、按需渲染循环与 DOM 辅助 |
+| `scripts/` | 依赖资源复制（`copy-pdf-assets.mjs`）、模型/环境生成脚本与字体源码打包工具 |
+| `assets-src/blender/` | Blender 源脚本、`.blend` 与模块化导出资产（集成契约见 `assets-src/blender/out/full_library/INTEGRATION_CONTRACT.md`） |
+| `tests/` | 后端单测（`library.test.ts`）、Playwright 场景回归（`check_scene.py`）与 PDF 边界测试夹具（`fixtures/`） |
 
-点按右侧 **“漫游”** 后，镜头立即进入第三人称构图。玩家使用 `WASD` 或方向键移动，仍可用既有 OrbitControls 拖拽环绕和滚轮缩放；移动端显示四向触控盘。HUD 的“光梯”或 `PageUp` / `PageDown` 可抵达 **地面中庭、阅读平台、七层书廊、三座连接桥和四层观景环**。每个区域使用场景实际高度和保守边界：地面角色避开六座展台，上层书廊受真实弧段约束，连接桥受桥面宽度约束。返回某区域会恢复在那里最后的位置。
+## 静态资产与许可
 
-靠近地面展台会出现明确提示，按 `E` 或点按即可复用原有详情与 PDF 阅读入口。角色朝向直接使用**约束后的真实位移方向**，不会因导航计算复用临时向量而倒走或侧滑。场景中另有六位程序化低多边形访客，自主选择地面目标、行走、停留和受阻重选；环境暂停或 reduced-motion 默认暂停时 NPC 停住，玩家主动移动仍可用。
+- **内置示例中文 PDF**：《我喜欢看书》（CC BY 3.0，10 页原文件未修改），来源与署名见 [public/books/zh-0087_read.rights.md](public/books/zh-0087_read.rights.md)。
+- **钢琴声景**：Kevin MacLeod 的 *Meditation Impromptu 01* 与 *Meditation Impromptu 02*（CC BY 4.0，原 MP3 未转码），权利与哈希记录见 [public/music/RIGHTS.md](public/music/RIGHTS.md)。
+- **3D 资产与第三方组件**：Blender 资产来源见 [public/assets/RIGHTS.md](public/assets/RIGHTS.md)；PDF.js 附带字体（Liberation Sans 1.07.4 / GPLv2 + 字体例外）及第三方组件许可见 [public/vendor/README.md](public/vendor/README.md)。
 
-进入详情或 PDF 阅读会清空移动输入并交出相机/键盘，关闭后回到原角色位置；切换预设视角或退出漫游则结束角色控制。角色、衣装、动作与导航均由项目内 Three.js 基础几何实时生成，**没有下载模型、动画或新增运行时依赖**。光梯是区域切换而非连续电梯模拟；当前不包含楼梯攀爬、跳跃/重力、镜头碰撞、刚体推动、NPC 对话或多人联机，角色与 NPC 彼此为非阻挡访客。
+## 验证与开发约束
 
-### 钢琴背景音乐
-
-右上角 **“♪ 声景”** 打开播放器；阅读时同一入口保留在阅读标题栏。初次访问只显示曲目信息，**不会调用播放、不会下载音频**；必须点按“播放”。播放器始终复用一个原生 `HTMLAudioElement`：可暂停/静音、调整音量、从两首曲目中切换，最后一首结束后回到第一首顺序循环，不会叠音。静音和音量保存在浏览器本地；曲目与播放状态不自动恢复，刷新不会自行出声。
-
-页面进入后台时，只有原先正在播放的音乐会暂停并在回到前台后尝试恢复；用户主动暂停的音乐不会恢复。浏览器拒绝播放或音频加载失败时，面板给出可重试提示，图书馆和 PDF 阅读继续可用。
-
-曲库为 Kevin MacLeod 的原始钢琴录音 **“Meditation Impromptu 01”**（ISRC USUAN1100163，3:32）和 **“Meditation Impromptu 02”**（ISRC USUAN1100162，4:09），均从 Incompetech 下载，原 MP3 字节未转码或剪辑，依据 CC BY 4.0 分发：
-
-> “Meditation Impromptu 01” / “Meditation Impromptu 02” Kevin MacLeod (incompetech.com)<br>
-> Licensed under Creative Commons: By Attribution 4.0 License<br>
-> http://creativecommons.org/licenses/by/4.0/
-
-[作品、具体录音、哈希、来源与本地许可全文](public/music/RIGHTS.md)。
-
-### 真实 PDF 阅读
-
-在目录选择 **来自地球的信（A-002）→ 开始阅读 PDF**，打开独立文档《我喜欢看书》。桌面从 `[空白,1]` 双页开始，窄屏自动单页；支持前后翻页、阅读区域左右键、整数跳页、版面切换和 150%/200% 高清缩放。向左拖动翻下一页、向右返回，向起点拖回可取消；多指、指针取消、失焦或视口变化不会误提交。放大后拖动改为平移，也可用水平/垂直位置滑块浏览其余内容。Escape 或关闭以短程合书过渡返回详情与触发焦点；新视角/换书可立即中断。其余五件展品明确显示无内容。
-
-页面为真实 PDF 的 3D 纹理，不能直接选择文字；请用原始 PDF 入口进入标准阅读工具。尺寸/旋转按原文件保持比例。404、损坏、密码保护和超安全尺寸有错误说明、重试和关闭；不提供密码解密或上传入口。普通模式以分段纸面弯曲/旋转翻页，结束后更新页码；**翻页和持页时阅读镜头保持固定**，仅约束纸张的深度，不再让整本书退远。双页为合页翻动，单页为聚焦翻片。翻页中不排队叠加指令，仍可随时关闭。系统 reduced-motion 下直接切到正确终态，跳页/换版面不播放多页连翻。
-
-[PDF 来源与权利记录](public/books/zh-0087_read.rights.md)：Letta Machoga 著，Wiehan de Jager 绘，dohliam 中文翻译；Storybooks Canada / African Storybook；CC BY 3.0；10 页原文件未修改。
-
-## 构建与预览
+运行修改前的基线检查：
 
 ```sh
-npm run build
-npm run preview
+npm run typecheck && npm run test:library
 ```
 
-构建输出为 `dist/`，可以部署到静态文件服务。请通过 HTTP 服务访问，不要直接双击 `index.html`。当前运行时不请求远程字体、纹理、模型或业务 API；这不等于已经具备 Service Worker 离线缓存。
-
-原有静态展陈与示例已通过真实 `/archive/` 子路径构建和 HTTP 检查，含 PDF、模块 worker、标准字体、中文 CMap、WASM、许可与字体源码。个人本机服务使用默认根路径构建，不把该静态检查扩展成私有 API 的子路径部署承诺。静态示例：
-
-```sh
-npm run build -- --base=/archive/
-npm run preview -- --base=/archive/
-# http://127.0.0.1:4178/archive/
-```
-
-生产静态服务应把 `dist/` 内容挂载到相同 base；不要删除 `books/`、`pdfjs/`、`music/` 或 `vendor/`。默认 `npm run build` 可恢复根路径构建。测试会另建 `captures/checks/subpath-site/archive/`，不覆盖默认 `dist/`。
-
-[第三方组件许可与字体源码](public/vendor/README.md)随站点分发：PDF.js 附带 Liberation Sans **1.07.4 / GPLv2 + 字体例外**，不是新版 OFL；已同时提供原版 SFD 和实际 PDF.js 字体变体的完整可编辑 TTX。普通安装/构建不需要 FontForge 或 fontTools。
-
-## 浏览器检查
-
-测试脚本为 `tests/check_scene.py`，使用 Python Playwright，不依赖额外测试框架。
-
-首次运行时，在 Python 虚拟环境中安装依赖。以下为 macOS/Linux 示例，虚拟环境放在仓库外，避免提交生成文件：
-
-```sh
-python3 -m venv "$HOME/.venvs/stellar-library"
-source "$HOME/.venvs/stellar-library/bin/activate"
-python3 -m pip install -r tests/requirements.txt
-python3 -m playwright install chromium
-```
-
-Linux 如缺少 Chromium 系统库，需按 Playwright 的提示补齐系统依赖。之后在同一已激活的环境中运行：
+运行浏览器端到端验证前需先构建最新 `dist/`（Playwright 依赖见 `tests/requirements.txt`）：
 
 ```sh
 npm run typecheck && npm run build && npm test
 ```
 
-- 必须先构建：脚本检查的是 `dist/`，不是源码或开发服务器；旧 `dist/` 不能证明新代码通过。
-- 脚本会启动并关闭自己的本地临时端口服务，不要求同时运行 `npm run dev`。
-- 截图与结果写入 `captures/checks/`，该目录已忽略；实际结果以本次输出为准。
-- 本次 **312 项**浏览器回归通过，覆盖既有场景/PDF/音乐、玩家/NPC 与四视角 draw call 上限；另有 **13 项**真实本机 API/持久化回归。删除了 3 项只约束文案、非空或原始 href 写法的断言，保留并加强真实媒体播放和原文链接下载/哈希检查。数量不是目视与权利核验的替代品。
-- 静态装饰按材质合批、角色共享实例化绘制后，全馆总览每帧约 **103 次** WebGL draw call（含后处理，合批前约 832 次），测试上限为 140。这项统计来自测试页注入的计数，不是 GPU 帧时间或设备性能承诺。
-- 已分别检查普通动画与 reduced-motion、四视角/漫游状态恢复、角色键盘与触控移动、进入/退出中断、鼠标与原生 Chromium 模拟触摸（含 touchCancel/多指）、回拖取消、缩放平移及横竖版面位置。检查视口包括 390×844、320×568、844×390，触屏 DPR 2；**这不是物理手机或低端设备性能认证**。
-- 阅读视口按工具栏实测高度留白；主要触控按钮至少 44 CSS px。横向 PDF 在小屏适合页面时字仍可能较小，请选择 150%/200% 并拖动平移。署名可在同源“许可/署名”入口完整查看。
-- C01–C10、12 轮混合阅读开关、真实 worker 退出、固定翻页镜头、全屏侧栏和音乐均已有证据；`/archive/` 下也真实播放音频并逐字节核对 PDF、worker、字体、WASM、音频、许可和源码。
-- headless 音频检查使用 Chromium 的 `--disable-audio-output` 空输出端：真实 MP3 仍下载、解码和推进播放时间，不修改音频元素状态；不声称测试了物理扬声器输出。没有可用系统音频输出时，原生 CoreAudio 时钟曾停在 0.02322 秒，空输出端已实际验证继续推进。
-- headless Chromium 的所有标签都报告可见，因此场景、翻页和音乐的后台分支使用明确标注的 `document.hidden`/visibilitychange 模拟，另检查原生 freeze/active 生命周期；不声称完成了 OS/物理设备后台驻留测试。
-- 本次本地观测（含 Playwright 操作等待及普通动画）：冷开约 0.83 秒、后续打开中位约 0.82 秒、翻页中位约 0.83 秒；不是设备性能承诺。初始 JS/CSS 共 724,512 bytes（此 HTTP 服务未 gzip，不含 HTML），没有 PDF、reader、worker、音频或个人书目预载。
-- 测试专用 PDF 保存在 `tests/fixtures/`，是本项目生成的原始测试文字/几何，不随产品发布，也不是实际中文样本的替代品；正常运行测试不需要 ReportLab。
-- 页面缓存同时受 6 个非空槽位和 48 MiB 基础 RGBA 数据约束（含进行中的栅格分配），每页最多 2,097,152 pixels / 8 MiB、无 mipmap。该统计不是总 GPU 显存；PDF 内部数据和驱动分配另计。
-- `npm run typecheck` 独立检查前端和本机服务，Vite 构建成功不能替代类型检查。个人书库的实际生产/开发启动、批量导入、草稿预览、版本切换、任务跨页跟踪及完整目录备份恢复另做真实运行检查，详见交付日志。
-
-## 文件职责
-
-| 文件 | 职责 |
-| --- | --- |
-| `index.html` / `style.css` | DOM 界面、布局与视觉样式 |
-| `main.ts` | 启动与状态编排：视角、典藏详情、阅读入口、键盘分发、生命周期与每帧调度 |
-| `walk-mode.ts` | 角色漫游的输入、HUD、光梯切换与第三人称相机跟随 |
-| `picking.ts` | 场景拾取与悬停提示，排除被楼板/书架遮挡的典藏 |
-| `music-player.ts` | 单实例背景音乐播放器、偏好与后台暂停 |
-| `layout-controls.ts` | 侧栏收展与全屏（进入全屏收起侧栏，退出恢复） |
-| `render-loop.ts` / `dom.ts` | 按需渲染调度器 / 类型化 DOM 查找、屏幕阅读器播报与视角标题 |
-| `scene.ts` / `exhibits.ts` | 程序化场景与模型 / 六件虚构展品的唯一数据源 |
-| `rigs/camera-orbit-follow.ts` | OrbitControls、可取消聚焦与阅读前阻尼收敛 |
-| `rigs/post-stack.ts` | 后处理、色调映射与相应资源管理 |
-| `rigs/static-merge.ts` | 首帧前把静态网格/线条按材质合并为单次绘制，保留动画、拾取和遮挡角色 |
-| `viewer-contract.ts` | 既有场景就绪/视角接口、Window 类型声明、只读相机/渲染资源诊断 |
-| `reader.ts` / `pdf-pages.ts` | 阅读状态与 3D 页面 / 本地 PDF.js 加载、栅格化及取消 |
-| `library-panel.ts` / `library-client.ts` | 按需加载的个人阅读目录 / 类型化本机 API 与文件上传 |
-| `admin.html` / `admin.ts` / `admin.css` | 独立的导入任务、书目与文档版本管理页面 |
-| `server/` / `library-contract.ts` | 本机 HTTP、SQLite/磁盘、PDF Worker / 前后端共享书目和任务契约 |
-| `characters.ts` | 程序化玩家/NPC 造型、步态、地面层约束、展台避让与漫游目标 |
-| `public/music/` | 两首原始 MP3、作品/录音权利记录、来源证据和 CC BY 4.0 全文 |
-| `scripts/copy-pdf-assets.mjs` | 清理并从锁定依赖准备同源 PDF.js 支持资源，不删除书库或 vendor 源码 |
-| `scripts/package-font-sources.py` | 维护者可选：生成并验证实际字体变体的可编辑源码包 |
-| `tests/check_scene.py` | 当前浏览器回归检查 |
-| `docs/CORE.md` / `PLAN.md` | 内容与交互契约 / 实施次序和工程约束 |
-
-## 修改时保留的约束
-
-- 新交互、异步加载完成和相机变化必须唤醒现有 `invalidate()`；不另开永久空转的渲染循环。
-- 保留 `window.__sceneReady` 和 `window.__viewer` 的名称及行为；新功能通过用户可观察的状态测试，不另建调试全局对象。
-- 同一物体或相机只有一个有效控制者；角色移动、OrbitControls、典藏近观和 PDF 阅读按状态交接，不能同时争抢输入。
-- 暂停偏好、光照选择、焦点和 reduced-motion 行为不能被新功能悄悄重置。
-- 重复的静态装饰使用 `batch()` 实例化，或交给 `scene.ts` 末尾的 `mergeStatic()` 合批；会动画、可拾取或需单独切换的物体放进它的 `keep`。不要让每件小装饰各占一次 draw call。
-- 新增 PDF、音乐或模型前核验具体资源的使用与分发许可；公开可访问不等于可自由转载。资源记录与接入要求见 [核心规范](docs/CORE.md)。
+- 保持前端（`tsconfig.json`）与后端（`tsconfig.server.json`，`erasableSyntaxOnly: true`）双配置类型检查通过。
+- `server/` 使用 Node 原生 TypeScript，相对导入必须带 `.ts` 扩展名，且仅监听 `127.0.0.1`。
+- 新增分发到 `public/` 的 PDF、音频或 3D 资产前，须同步核验并记录具体资源许可（见 [docs/CORE.md](docs/CORE.md)）。
