@@ -27,7 +27,12 @@
         <dl class="library-info" aria-label="本机书库信息">
           <div><dt>数据目录</dt><dd id="data-directory">正在连接…</dd></div>
           <div><dt>单文件上限</dt><dd id="upload-limit">—</dd></div>
+          <div><dt>存储占用与可回收</dt><dd id="storage-summary">—</dd></div>
         </dl>
+        <div class="welcome-actions">
+          <button id="export-all-notes" type="button">导出全库书摘 (Markdown ↓)</button>
+          <button id="cleanup-storage" type="button">清理历史版本与失败原件</button>
+        </div>
         <p id="connection-status" class="feedback" role="status" aria-live="polite">正在连接本机书库服务…</p>
         <div id="connection-help" class="connection-help" role="alert" hidden>
           <strong>无法连接书库服务</strong>
@@ -140,6 +145,7 @@
                     <button id="save-book" class="primary-button" type="submit">保存元数据</button>
                     <button id="toggle-published" type="button">上架</button>
                     <a id="preview-book" class="button-link" href="./" target="_blank" rel="noopener">预览草稿</a>
+                    <button id="export-book-notes" type="button">导出本书书摘</button>
                     <button id="delete-book" class="danger-button" type="button">删除书籍</button>
                   </div>
                 </fieldset>
@@ -184,6 +190,13 @@
         </div>
       </div>
     </main>
+
+    <div id="global-drop-overlay" class="global-drop-overlay" aria-hidden="true" hidden>
+      <div class="global-drop-card">
+        <strong>松开鼠标立即导入到星穹档案馆</strong>
+        <p>支持批量拖入 PDF 与 EPUB 文件</p>
+      </div>
+    </div>
 
     <script type="module" src="./admin.ts"></script>
   </body>

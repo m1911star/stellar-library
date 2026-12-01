@@ -63,6 +63,11 @@ main { width: min(1540px, 100%); margin: 0 auto; padding: clamp(18px, 3vw, 42px)
 dt { color: var(--muted); font-size: 11px; }
 dd { margin: 5px 0 0; color: #dcece8; font-size: 13px; overflow-wrap: anywhere; }
 .welcome > .feedback, .welcome > .connection-help { grid-column: 1 / -1; }
+.welcome-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px; }
+.global-drop-overlay { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: rgba(5, 16, 24, 0.82); backdrop-filter: blur(8px); pointer-events: none; }
+.global-drop-card { padding: 32px 44px; border: 2px dashed var(--cyan); border-radius: 12px; background: rgba(12, 36, 48, 0.94); text-align: center; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); }
+.global-drop-card strong { display: block; font-size: 18px; color: var(--cyan); margin-bottom: 8px; }
+.global-drop-card p { margin: 0; color: #c7dcd8; font-size: 13px; }
 .connection-help { padding: 14px 16px; border: 1px solid rgba(255, 178, 157, 0.45); border-radius: 7px; background: rgba(82, 31, 25, 0.28); }
 .connection-help strong { color: var(--danger); }
 .connection-help p { margin: 7px 0 12px; color: #e3cac2; line-height: 1.6; }

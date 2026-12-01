@@ -12,6 +12,10 @@ function element<T extends HTMLElement>(id: string): T {
 const dom = {
   dataDirectory: element<HTMLElement>('data-directory'),
   uploadLimit: element<HTMLElement>('upload-limit'),
+  storageSummary: element<HTMLElement>('storage-summary'),
+  exportAllNotes: element<HTMLButtonElement>('export-all-notes'),
+  cleanupStorage: element<HTMLButtonElement>('cleanup-storage'),
+  globalDropOverlay: element<HTMLElement>('global-drop-overlay'),
   connectionStatus: element<HTMLElement>('connection-status'),
   connectionHelp: element<HTMLElement>('connection-help'),
   retryConnection: element<HTMLButtonElement>('retry-connection'),
@@ -55,6 +59,7 @@ const dom = {
   editLicense: element<HTMLInputElement>('edit-license'),
   togglePublished: element<HTMLButtonElement>('toggle-published'),
   deleteBook: element<HTMLButtonElement>('delete-book'),
+  exportBookNotes: element<HTMLButtonElement>('export-book-notes'),
   previewBook: element<HTMLAnchorElement>('preview-book'),
   editorFeedback: element<HTMLElement>('editor-feedback'),
   detailFilename: element<HTMLElement>('detail-filename'),
@@ -139,6 +144,8 @@ function updateInteractiveState(): void {
   dom.editorFieldset.disabled = !connected || !selectedBook || editorBusy;
   dom.versionFieldset.disabled = !connected || !selectedBook || editorBusy;
   dom.refreshImports.disabled = !connected || importsRefreshInFlight;
+  dom.exportAllNotes.disabled = !connected;
+  dom.cleanupStorage.disabled = !connected || batchUploading || editorBusy;
   const bookPageCount = currentBookPage ? Math.max(1, Math.ceil(currentBookPage.total / currentBookPage.pageSize)) : 0;
   dom.booksPrev.disabled = !connected || editorBusy || !currentBookPage || currentBookPage.page <= 1;
   dom.booksNext.disabled = !connected || editorBusy || !currentBookPage || currentBookPage.page >= bookPageCount;
@@ -675,6 +682,28 @@ async function refreshImports(): Promise<void> {
   }
 }
 
+async function refreshStorageSummary(): Promise<void> {
+  try {
+    const summary = await client.storageSummary();
+    const reclaimText = summary.reclaimableBytes > 0
+      ? `可回收 ${formatBytes(summary.reclaimableBytes)}（历史版本 ${summary.historicalVersionCount} · 失败/重复任务 ${summary.failedImportCount}）`
+      : `无冗余文件（历史版本 ${summary.historicalVersionCount} · 失败/重复任务 ${summary.failedImportCount}）`;
+    dom.storageSummary.textContent = `总计 ${formatBytes(summary.totalStoredBytes)} · ${reclaimText}`;
+  } catch {
+    dom.storageSummary.textContent = '—';
+  }
+}
+
+function triggerMarkdownDownload(filename: string, md: string): void {
+  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 async function connect(): Promise<void> {
   const requestSequence = ++connectionRequestSequence;
   dom.connectionHelp.hidden = true;
@@ -687,12 +716,13 @@ async function connect(): Promise<void> {
     dom.uploadLimit.textContent = formatBytes(info.maxUploadBytes);
     setConnected(true);
     setFeedback(dom.connectionStatus, '已连接。本页面只管理当前电脑上的私有书库。', 'success');
-    await Promise.all([loadBooks(), refreshImports()]);
+    await Promise.all([loadBooks(), refreshImports(), refreshStorageSummary()]);
   } catch (error) {
     if (requestSequence !== connectionRequestSequence) return;
     setConnected(false);
     dom.dataDirectory.textContent = '未连接';
     dom.uploadLimit.textContent = '—';
+    dom.storageSummary.textContent = '—';
     setFeedback(dom.connectionStatus, errorMessage(error), 'error');
     dom.connectionHelp.hidden = false;
   }
@@ -720,6 +750,48 @@ dom.editorForm.addEventListener('submit', event => {
   void saveMetadata();
 });
 dom.togglePublished.addEventListener('click', () => void togglePublished());
+dom.exportAllNotes.addEventListener('click', async () => {
+  if (!connected) return;
+  try {
+    const md = await client.exportNotesMarkdown();
+    triggerMarkdownDownload('stellar-library-notes.md', md);
+    setFeedback(dom.connectionStatus, '已导出全库书签与划线笔记（Markdown）。', 'success');
+  } catch (error) {
+    setFeedback(dom.connectionStatus, errorMessage(error), 'error');
+  }
+});
+dom.exportBookNotes.addEventListener('click', async () => {
+  if (!connected || !selectedBook) return;
+  try {
+    const md = await client.exportNotesMarkdown(selectedBook.id);
+    const safe = selectedBook.title.replace(/[\\/:*?"<>|]+/gu, '_');
+    triggerMarkdownDownload(`${safe}-notes.md`, md);
+    setFeedback(dom.editorFeedback, `已导出《${selectedBook.title}》的书签与笔记（Markdown）。`, 'success');
+  } catch (error) {
+    setFeedback(dom.editorFeedback, errorMessage(error), 'error');
+  }
+});
+dom.cleanupStorage.addEventListener('click', async () => {
+  if (!connected || batchUploading || editorBusy) return;
+  if (!window.confirm('将清理旧替换版本的历史原件、失败/重复导入记录及孤立派生目录（当前书目与在用版本不受影响）。确定继续？')) return;
+  editorBusy = true;
+  updateInteractiveState();
+  setFeedback(dom.connectionStatus, '正在扫描并回收冗余存储空间…');
+  try {
+    const result = await client.cleanupStorage();
+    await Promise.all([refreshStorageSummary(), refreshImports()]);
+    setFeedback(
+      dom.connectionStatus,
+      `清理完成：回收 ${formatBytes(result.reclaimedBytes)}（清理历史版本 ${result.removedVersions}、失败/重复任务 ${result.removedImports}、孤立目录 ${result.removedObjectDirs}）。`,
+      'success',
+    );
+  } catch (error) {
+    setFeedback(dom.connectionStatus, errorMessage(error), 'error');
+  } finally {
+    editorBusy = false;
+    updateInteractiveState();
+  }
+});
 dom.deleteBook.addEventListener('click', async () => {
   if (!connected || !selectedBook || editorBusy) return;
   const target = selectedBook;
@@ -794,6 +866,41 @@ for (const eventName of ['dragleave', 'drop']) {
 }
 dom.dropZone.addEventListener('drop', event => {
   if (!connected || batchUploading) return;
+  const dropped = Array.from(event.dataTransfer?.files ?? []).filter(file => {
+    const lower = file.name.toLowerCase();
+    return file.type === 'application/pdf' || file.type === 'application/epub+zip' || lower.endsWith('.pdf') || lower.endsWith('.epub');
+  });
+  if (dropped.length === 0) {
+    setFeedback(dom.importFeedback, '请拖入 PDF 或 EPUB 文件。', 'error');
+    return;
+  }
+  void uploadBatch(dropped);
+});
+let globalDragDepth = 0;
+function hasDroppedFiles(event: DragEvent): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files');
+}
+window.addEventListener('dragenter', event => {
+  if (!connected || batchUploading || !hasDroppedFiles(event)) return;
+  event.preventDefault();
+  globalDragDepth += 1;
+  dom.globalDropOverlay.hidden = false;
+});
+window.addEventListener('dragover', event => {
+  if (!connected || batchUploading || !hasDroppedFiles(event)) return;
+  event.preventDefault();
+});
+window.addEventListener('dragleave', event => {
+  if (!hasDroppedFiles(event)) return;
+  globalDragDepth = Math.max(0, globalDragDepth - 1);
+  if (globalDragDepth === 0) dom.globalDropOverlay.hidden = true;
+});
+window.addEventListener('drop', event => {
+  globalDragDepth = 0;
+  dom.globalDropOverlay.hidden = true;
+  if (event.target instanceof Node && dom.dropZone.contains(event.target)) return;
+  if (!connected || batchUploading || !hasDroppedFiles(event)) return;
+  event.preventDefault();
   const dropped = Array.from(event.dataTransfer?.files ?? []).filter(file => {
     const lower = file.name.toLowerCase();
     return file.type === 'application/pdf' || file.type === 'application/epub+zip' || lower.endsWith('.pdf') || lower.endsWith('.epub');
